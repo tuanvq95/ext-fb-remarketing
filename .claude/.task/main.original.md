@@ -527,3 +527,132 @@ Tổng cộng **10 Epic, 47 Task**.
 - Có xác nhận trước khi ghi đè.
 - Không export token mặc định.
 - Xử lý lỗi quota và lỗi ghi dữ liệu.
+
+### EPIC 10 – Testing & Release
+
+| ID | Task | Priority |
+|---|---|---|
+| EXT-047 | Integration Testing, Security Review & Release | High |
+
+Nội dung kiểm thử:
+- OAuth và permission Meta.
+- Lấy danh sách hội thoại và pagination.
+- Đọc participant/tin nhắn.
+- Scanner Pause/Resume.
+- Trích xuất số điện thoại và địa chỉ.
+- Chống trùng khách.
+- Storage, Import/Export và quota.
+- Điều kiện gửi tin.
+- Gửi tin, timeout và chống gửi trùng.
+- Kiểm tra bảo vệ token và dữ liệu khách.
+- Build production và cài đặt extension.
+
+---
+
+## 7. Timeline dự kiến
+
+Ước lượng cho một developer đã quen React và Chrome Extension; chưa tính thời gian chờ Meta xét duyệt quyền.
+
+| Giai đoạn | Nội dung | Ước lượng |
+|---|---|---:|
+| Phase 1 | Foundation | 1–2 ngày |
+| Phase 2 | Meta Integration | 3–4 ngày |
+| Phase 3 | Scanner | 3–4 ngày |
+| Phase 4 | Customer Data Extractor | 2–3 ngày |
+| Phase 5 | Customer Management | 2 ngày |
+| Phase 6 | Template Management | 1–2 ngày |
+| Phase 7 | Message Sender | 3–4 ngày |
+| Phase 8 | Dashboard | 1 ngày |
+| Phase 9 | Storage & Backup | 1 ngày |
+| Phase 10 | Testing & Release | 2–3 ngày |
+| **Tổng** | | **19–26 ngày công** |
+
+---
+
+## 8. Rủi ro và hướng xử lý
+
+| Rủi ro | Hướng xử lý |
+|---|---|
+| Meta không cấp quyền API | Kiểm tra quyền và App Review ngay trong POC |
+| API không trả toàn bộ lịch sử | Kiểm thử Page thực tế, công bố rõ phạm vi dữ liệu |
+| Token hết hạn/bị thu hồi | Kiểm tra token và yêu cầu kết nối lại |
+| Service Worker bị dừng | Lưu checkpoint và phục hồi |
+| API rate limit | Quét tuần tự, backoff và xử lý Retry-After nếu có |
+| Trích xuất sai số điện thoại | Cho phép sửa và xác nhận thủ công |
+| Địa chỉ không đầy đủ | Đánh dấu chưa xác minh |
+| Trùng khách | Dùng Page ID + PSID |
+| Gửi trùng do timeout | Đánh dấu UNKNOWN và đối soát |
+| Gửi ngoài chính sách Meta | Kiểm tra eligibility trước khi gửi |
+| Storage vượt quota | Theo dõi dung lượng, chia chunk, xử lý quota error |
+| Lộ thông tin khách hàng | Hạn chế quyền, không log dữ liệu nhạy cảm, hỗ trợ xóa dữ liệu |
+
+---
+
+## 9. Tiêu chí nghiệm thu MVP
+
+- [ ] Cài đặt được Chrome Extension.
+- [ ] Đăng nhập Facebook.
+- [ ] Kết nối và chọn được Fanpage.
+- [ ] Quét được hội thoại mà Meta API cho phép truy cập.
+- [ ] Lấy được PSID và thông tin khách API cung cấp.
+- [ ] Lưu tất cả khách có PSID hợp lệ, không yêu cầu đã mua hàng.
+- [ ] Trích xuất số điện thoại và địa chỉ nếu có.
+- [ ] Không tạo khách trùng khi quét lại.
+- [ ] Tìm kiếm và lọc khách hàng.
+- [ ] Chỉnh sửa thông tin khách.
+- [ ] Quản lý mẫu tin nhắn.
+- [ ] Chọn khách và gửi tin có xác nhận.
+- [ ] Kiểm tra điều kiện gửi theo chính sách Meta.
+- [ ] Lưu lịch sử gửi.
+- [ ] Export/Import hai file JSON.
+- [ ] Khôi phục được tiến trình quét.
+
+---
+
+## 10. Thứ tự triển khai
+
+### Phase 1 – POC Meta API
+
+- Tạo Meta App.
+- Kết nối Fanpage.
+- Lấy danh sách hội thoại.
+- Đọc participant và một số tin nhắn thực tế.
+- Kiểm tra phạm vi lịch sử có thể truy cập.
+- Xác nhận quyền gửi tin.
+
+**Mục tiêu:** chứng minh Meta API đáp ứng được yêu cầu cốt lõi trước khi phát triển toàn bộ extension.
+
+### Phase 2 – Customer Manager
+
+- Hoàn thiện Scanner.
+- Trích xuất thông tin khách.
+- Lưu Settings và Customers.
+- Xây dựng danh sách, tìm kiếm, lọc và chỉnh sửa khách.
+- Hoàn thiện JSON Export/Import.
+
+**Mục tiêu:** quét và quản lý được danh sách người đã từng nhắn tin Fanpage.
+
+### Phase 3 – Messaging
+
+- Quản lý template.
+- Chọn người nhận.
+- Kiểm tra điều kiện gửi.
+- Gửi tuần tự.
+- Lưu lịch sử và xử lý lỗi.
+
+**Mục tiêu:** gửi tin chăm sóc khách hàng có kiểm soát.
+
+### Phase 4 – Testing & Release
+
+- Kiểm thử dữ liệu lớn.
+- Kiểm thử lỗi API và token.
+- Kiểm thử Service Worker restart.
+- Kiểm thử bảo mật và backup.
+- Build và đóng gói extension.
+
+**Kết luận:** MVP là công cụ quản lý danh sách người đã từng nhắn tin cho Fanpage. Điều kiện duy nhất để tạo bản ghi khách là có hội thoại và PSID hợp lệ. Số điện thoại, địa chỉ là thông tin bổ sung; không có bất kỳ bước xác định mua hàng nào.
+"""
+
+output_path = "/mnt/data/facebook-fanpage-customer-manager-plan.md"
+pypandoc.convert_text(md, "md", format="md", outputfile=output_path, extra_args=["--standalone"])
+print(f"Đã tạo file: {output_path}")
