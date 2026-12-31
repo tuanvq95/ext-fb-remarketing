@@ -295,3 +295,235 @@ Lưu cấu hình Page, cấu hình scanner, bộ lọc, template và checkpoint 
   ]
 }
 ```
+
+### 4.3. Storage implementation
+
+- Sử dụng `chrome.storage.local`.
+- Hai key dữ liệu nghiệp vụ: `settings` và `customers`.
+- Không dùng IndexedDB, Dexie hoặc database.
+- Export thành `settings.json` và `customers.json`.
+- Import phải kiểm tra JSON syntax, schema và version.
+- Có xác nhận trước khi ghi đè dữ liệu.
+- Không export access token mặc định.
+- Không sử dụng `chrome.storage.local.clear()` vì có thể xóa cả dữ liệu khác của extension.
+- Theo dõi dung lượng và xử lý quota errors.
+- Nếu danh sách khách lớn, có thể chia dữ liệu nội bộ thành các chunk/key nhỏ nhưng vẫn giữ hai nhóm dữ liệu logic và hai file backup.
+
+**Phân biệt:** `chrome.storage.local` không tự tạo hai file JSON trong thư mục Windows. Hai file JSON là định dạng Export/Import; dữ liệu hoạt động được lưu trong Chrome Extension Storage.
+
+---
+
+## 5. Cấu trúc project
+
+Giữ cấu trúc gọn, chỉ tách file theo trách nhiệm chính.
+
+```text
+facebook-customer-extension/
+├── public/
+│   └── manifest.json
+├── src/
+│   ├── background/
+│   │   └── serviceWorker.ts
+│   ├── api/
+│   │   └── metaApi.ts
+│   ├── storage/
+│   │   └── storage.ts
+│   ├── services/
+│   │   ├── scanner.ts
+│   │   ├── analyzer.ts
+│   │   ├── customerService.ts
+│   │   ├── templateService.ts
+│   │   └── sender.ts
+│   ├── components/
+│   │   ├── Dashboard.tsx
+│   │   ├── Customers.tsx
+│   │   ├── Templates.tsx
+│   │   ├── SendMessages.tsx
+│   │   └── Settings.tsx
+│   ├── types/
+│   │   └── index.ts
+│   ├── App.tsx
+│   └── main.tsx
+├── package.json
+├── tsconfig.json
+└── vite.config.ts
+```
+
+| Module | Trách nhiệm |
+|---|---|
+| `metaApi.ts` | OAuth/API Page, Conversations, Messages |
+| `storage.ts` | Settings, Customers, Export/Import |
+| `scanner.ts` | Quét hội thoại, pagination, checkpoint |
+| `analyzer.ts` | Trích xuất tên, điện thoại, địa chỉ |
+| `customerService.ts` | Upsert, tìm kiếm, lọc, cập nhật khách |
+| `templateService.ts` | CRUD template, render biến |
+| `sender.ts` | Eligibility, send queue, lịch sử gửi |
+| `serviceWorker.ts` | Điều phối tác vụ nền và phục hồi tiến trình |
+
+---
+
+## 6. Backlog triển khai
+
+Tổng cộng **10 Epic, 47 Task**.
+
+### EPIC 01 – Project Foundation
+
+| ID | Task | Priority |
+|---|---|---|
+| EXT-001 | Khởi tạo React + TypeScript + Vite | High |
+| EXT-002 | Cấu hình Manifest V3 | High |
+| EXT-003 | Cấu hình Chrome Side Panel | High |
+| EXT-004 | Xây dựng layout và navigation | High |
+| EXT-005 | Cấu hình ESLint, Prettier, TypeScript | Medium |
+
+**Acceptance Criteria**
+- Build project thành công.
+- Load được extension trong Chrome Developer Mode.
+- Mở được Side Panel.
+- Navigation hoạt động.
+- Không có lỗi runtime cơ bản.
+
+### EPIC 02 – Meta Integration
+
+| ID | Task | Priority |
+|---|---|---|
+| EXT-006 | Tạo và cấu hình Meta App | High |
+| EXT-007 | Implement Facebook OAuth | High |
+| EXT-008 | Lấy danh sách Fanpage | High |
+| EXT-009 | Lấy và quản lý Page Access Token | High |
+| EXT-010 | Implement Meta API Client | High |
+| EXT-011 | Kiểm tra token và quyền API | High |
+| EXT-012 | Xử lý API errors và rate limits | High |
+
+**Acceptance Criteria**
+- Đăng nhập được theo OAuth flow hợp lệ.
+- Lấy đúng danh sách Page được cấp quyền.
+- Chọn Page và kiểm tra kết nối được.
+- Hiển thị rõ lỗi thiếu quyền/token không hợp lệ.
+- Không nhúng App Secret trong extension.
+- Token không xuất hiện trong log hoặc file backup.
+
+### EPIC 03 – Conversation Scanner
+
+| ID | Task | Priority |
+|---|---|---|
+| EXT-013 | Lấy danh sách hội thoại | High |
+| EXT-014 | Implement pagination | High |
+| EXT-015 | Lấy participant và tin nhắn | High |
+| EXT-016 | Chuẩn hóa dữ liệu hội thoại | High |
+| EXT-017 | Implement Scan Queue | High |
+| EXT-018 | Hiển thị Scan Progress | Medium |
+| EXT-019 | Implement Pause/Resume/Cancel | High |
+| EXT-020 | Implement Incremental Scan | Medium |
+
+**Acceptance Criteria**
+- Lấy được danh sách hội thoại trong phạm vi API cấp quyền.
+- Xử lý pagination.
+- Lưu được khách có PSID hợp lệ.
+- Có thể tạm dừng, tiếp tục và hủy.
+- Không tạo khách trùng khi quét lại.
+- Hiển thị số lượng thành công/thất bại.
+- Khôi phục được tiến trình sau khi Service Worker bị dừng.
+
+### EPIC 04 – Customer Data Extractor
+
+| ID | Task | Priority |
+|---|---|---|
+| EXT-021 | Trích xuất thông tin khách hàng | High |
+| EXT-022 | Phone Extractor | High |
+| EXT-023 | Phone Normalizer | Medium |
+| EXT-024 | Address Extractor | High |
+| EXT-025 | Customer Data Validation | High |
+| EXT-026 | Customer Upsert theo Page ID + PSID | High |
+| EXT-027 | Duplicate Detection | High |
+
+**Acceptance Criteria**
+- Lưu khách chỉ cần có PSID hợp lệ.
+- Trích xuất số điện thoại và địa chỉ khi có dữ liệu.
+- Không tự tạo dữ liệu khi không tìm thấy.
+- Cho phép người dùng xác nhận/chỉnh sửa thông tin.
+- Không gộp hai PSID khác nhau chỉ vì trùng số điện thoại.
+
+### EPIC 05 – Customer Management
+
+| ID | Task | Priority |
+|---|---|---|
+| EXT-028 | Customer Repository | High |
+| EXT-029 | Customer List UI | High |
+| EXT-030 | Search & Filter | High |
+| EXT-031 | Customer Detail | Medium |
+| EXT-032 | Edit & Verify Customer | High |
+
+**Acceptance Criteria**
+- Hiển thị toàn bộ khách đã lưu.
+- Tìm kiếm theo tên, PSID và số điện thoại.
+- Lọc theo tình trạng có/thiếu thông tin.
+- Chỉnh sửa và lưu thông tin.
+- Đánh dấu Do Not Contact.
+- Xem lịch sử liên hệ.
+
+### EPIC 06 – Template Management
+
+| ID | Task | Priority |
+|---|---|---|
+| EXT-033 | Template CRUD Service | High |
+| EXT-034 | Template Management UI | High |
+| EXT-035 | Template Variable Renderer | High |
+
+**Acceptance Criteria**
+- Thêm, sửa, xóa và bật/tắt template.
+- Render đúng biến khách hàng.
+- Có màn hình xem trước.
+- Cảnh báo biến thiếu dữ liệu.
+
+### EPIC 07 – Message Sender
+
+| ID | Task | Priority |
+|---|---|---|
+| EXT-036 | Campaign/Recipient Selection | High |
+| EXT-037 | Recipient Validator | High |
+| EXT-038 | Messaging Eligibility Checker | High |
+| EXT-039 | Sequential Send Queue | High |
+| EXT-040 | Implement Meta Send API | High |
+| EXT-041 | Retry & Duplicate Protection | High |
+| EXT-042 | Contact History | Medium |
+
+**Acceptance Criteria**
+- Chọn được một hoặc nhiều khách.
+- Xem trước nội dung trước khi gửi.
+- Bắt buộc người dùng xác nhận.
+- Kiểm tra điều kiện gửi theo chính sách Meta.
+- Gửi tuần tự, có kiểm soát tốc độ.
+- Lưu trạng thái từng người nhận.
+- Không tự retry khi kết quả request chưa xác định.
+- Không gửi cho khách Do Not Contact.
+
+### EPIC 08 – Dashboard
+
+| ID | Task | Priority |
+|---|---|---|
+| EXT-043 | Dashboard Statistics | Medium |
+| EXT-044 | Scanner & Sender Monitoring | Medium |
+
+**Acceptance Criteria**
+- Hiển thị tổng khách.
+- Hiển thị khách có số điện thoại/địa chỉ.
+- Hiển thị khách thiếu thông tin.
+- Hiển thị trạng thái scanner.
+- Hiển thị tiến độ và kết quả gửi tin.
+
+### EPIC 09 – JSON Storage & Backup
+
+| ID | Task | Priority |
+|---|---|---|
+| EXT-045 | Implement Settings & Customers Storage | High |
+| EXT-046 | Implement JSON Export/Import | High |
+
+**Acceptance Criteria**
+- Chỉ có hai nhóm dữ liệu nghiệp vụ Settings và Customers.
+- Dữ liệu còn sau khi đóng/mở Chrome.
+- Export được `settings.json` và `customers.json`.
+- Import có schema validation và version check.
+- Có xác nhận trước khi ghi đè.
+- Không export token mặc định.
+- Xử lý lỗi quota và lỗi ghi dữ liệu.
