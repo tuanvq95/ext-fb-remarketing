@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Fanpage Remarketing",
+  "version": "0.1.0",
+  "description": "Công cụ nội bộ quản lý khách đã nhắn tin cho Fanpage.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8JxmqM6jJeZWp0Ui+lfHNkNsgMI43YbEVirLQqW4e2/zLW0XU6AXUT2VZ7iLfpw9TOzxxOCginj6E7dTAJNM7xS/XuNCGCJMGdar3EqB7h9mNt9OJKF0RWfYKliPJFe23ahY7LbLsf12xu0QTRzDSR14g7y3QYwdkpTvYkYW/56gXG71d1yo51wMaRoxJkqAHjL0VsxjnrSVknRXRbUHRF9DoyxY3HVAHjQFZgFCcNDlQ5KXiFdw0CIUJXZ1Zup9HQMBlvLVW9wvUcf2htnlY8oIBgzjomcxCSIC+hs1UlMmw0w32hN1Ox868MQXVqejFhM0413lVik80eOeaow45QIDAQAB",
+  "permissions": ["storage", "unlimitedStorage", "identity", "alarms"],
+  "host_permissions": ["https://graph.facebook.com/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_title": "Bật/tắt Fanpage Remarketing" },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.facebook.com/*",
+        "https://web.facebook.com/*",
+        "https://business.facebook.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
