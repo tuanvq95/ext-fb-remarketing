@@ -166,3 +166,77 @@ src/
 - "Đã quét" không có nghĩa là "đã gửi": mỗi chiến dịch nhắm toàn bộ danh sách đã lưu, cả cũ lẫn mới, trừ người đã nhận đúng nội dung đó.
 - Số điện thoại chỉ trích từ tin của khách, không lấy tin của shop.
 - Không lưu nội dung hội thoại.
+
+**Gửi tin**
+
+- Không tự gửi sau khi quét. Xác nhận trước mỗi đợt: template, số lượng tối đa, thời gian nghỉ.
+- Chế độ API: chỉ khách có `lastInboundAt` (tin cuối do **khách** gửi) trong 24 giờ, kiểm tra ngay trước khi gửi từng người; quá hạn là `RESTRICTED`. Không dùng message tag để gửi quảng cáo.
+- Không gửi cho khách `doNotContact`.
+- Mỗi khách nhận mỗi chiến dịch tối đa một lần, tính chung cả hai chế độ. Chạy tiếp chiến dịch cũ chỉ gửi người chưa nhận (gồm khách mới quét); chiến dịch mới cũng không gửi lại nội dung khách đã nhận.
+- **Không gửi lại cùng nội dung:** mỗi lần gửi ghi vào sổ đã gửi theo khách và mã băm nội dung template (đã chuẩn hoá khoảng trắng). Trước khi gửi, có mã băm này thì `SKIPPED`, bất kể chiến dịch, phiên hay chế độ. Sửa nội dung template thì tính là nội dung mới.
+- Sổ đã gửi không bị xoá bởi Kết thúc, Reset, xoá lịch sử hay xoá khách. Khôi phục backup (Gộp hoặc Thay thế) chỉ cộng thêm vào sổ.
+- `SENT`, `SENDING`, `UNKNOWN` đều tính là đã gửi. `FAILED` chắc chắn chưa gửi thì được thử lại.
+- Không ghi được sổ (hết dung lượng) thì không gửi.
+- Giới hạn của bảo đảm: chỉ trong một máy, với cùng một bản ghi khách. Không biết tin nhân viên gửi tay; gỡ extension là mất sổ nếu chưa export; khách có 2 bản ghi ở 2 chế độ chưa ghép được thì không nhận ra.
+- Ghi `SENDING` trước khi gửi. Không xác định được kết quả thì `UNKNOWN`, không tự gửi lại.
+- Gửi tuần tự. Dừng cả đợt khi Meta trả cảnh báo hoặc lỗi chính sách.
+- Biến thiếu dữ liệu: cảnh báo trước khi gửi; đang chạy thì `SKIPPED`.
+
+Trạng thái gửi: `PENDING`, `SENDING`, `SENT`, `FAILED`, `SKIPPED`, `RESTRICTED`, `UNKNOWN`.
+
+**Bảo mật**
+
+- Không nhúng App Secret. Không ghi token hay dữ liệu khách ra log.
+- Token nằm trong `chrome.storage.session`, không có trong backup.
+- Không dùng `chrome.storage.local.clear()`.
+- Không commit `.env`, `data/`, `customers.csv`, file export.
+
+## 8. Dữ liệu
+
+Hai key dữ liệu trong `chrome.storage.local` (`settings`, `customers`), export thành `settings.export.json` và `customers.export.json`. Tiến độ quét nằm ở key `scanState`. Lịch sử liên hệ lưu ở key `history:<khách>` để mỗi tin không phải ghi lại cả danh sách. Cần quyền `unlimitedStorage`.
+
+```json
+{
+  "settings": {
+    "version": 1,
+    "mode": "API",
+    "facebook": { "appId": "", "pageId": "", "pageName": "" },
+    "send": { "delaySec": 30, "batchLimit": 50, "sessionBreakMin": 15, "dailyLimit": 100, "cooldownMin": 30, "autoSubmit": true },
+    "inbox": { "maxEmptyScrolls": 3, "scrollWaitSec": 5, "selectors": {} },
+    "templates": [
+      { "id": "t1", "name": "Khuyến mãi", "content": "Chào {{customerName}}, ...", "enabled": true }
+    ]
+  },
+  "customers": {
+    "version": 1,
+    "sentLedger": { "<pageId>:<psid hoặc threadId>": ["<hash nội dung>"] },
+    "data": [
+      {
+        "pageId": "", "psid": "", "threadId": "", "conversationId": "", "conversationLink": "",
+        "name": "", "phone": "", "address": "", "note": "",
+        "lastInboundAt": null, "conversationUpdatedAt": "",
+        "doNotContact": false, "contactHistory": [], "scannedAt": 0, "updatedAt": 0
+      }
+    ]
+  }
+}
+```
+
+Mỗi phần tử `contactHistory`: `{ campaignId, channel: "API" | "INBOX", status, at, error }`.
+Trạng thái "đã liên hệ" suy ra từ `contactHistory`, không lưu riêng.
+
+## 9. Tiêu chí nghiệm thu MVP
+
+- [ ] Cài được extension; đổi được chế độ và cấu hình trong tab Cài đặt, giữ nguyên sau khi mở lại Chrome.
+- [ ] Chế độ API: đăng nhập, chọn Page, quét, gửi trong 24 giờ.
+- [ ] Chế độ Inbox: cuộn tải thêm, quét, gửi lần lượt theo template, nghỉ đúng cấu hình.
+- [ ] Quét lại không trùng; dừng rồi chạy tiếp không gửi trùng; không gửi khách Do Not Contact.
+- [ ] Tìm, lọc, sửa, xoá khách; xem lịch sử.
+- [ ] Export/Import JSON.
+- [ ] Bắt đầu, Dừng/Tiếp tục, Kết thúc, Reset hoạt động đúng; chạy lại không khách nào nhận cùng nội dung lần hai.
+
+## 10. Cần chốt
+
+1. Ai chịu trách nhiệm Page và ký xác nhận rủi ro khoá Page?
+2. Mỗi đợt khuyến mãi gửi cho bao nhiêu khách, trong bao lâu? (Các giới hạn ở mục 4 là giá trị tạm.)
+3. Dùng extension trên mấy máy? Dữ liệu không tự đồng bộ, hai máy cùng gửi có thể gửi trùng.
