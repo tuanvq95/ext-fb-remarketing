@@ -1,23 +1,46 @@
-import type { BackupKind, Strategy } from '../services/backup';
+import type { Choices } from '../services/backup';
 import { resetSettings, saveSettings } from '../storage/settings';
-import type { ConnectionStatus, Page, Settings, SettingsPatch, Template } from '../types';
-import { importBackup } from './importBackup';
+import type {
+  CampaignInput,
+  ConnectionStatus,
+  Page,
+  Settings,
+  SettingsPatch,
+  TemplateInput,
+  UrlStatus,
+} from '../types';
+import * as campaigns from './campaigns';
+import { fetchImage, type FetchedImage } from './fetchImage';
+import { importBackup, receive, type FilePart } from './importBackup';
 import * as inbox from './inbox';
+import * as inboxLink from './inboxLink';
 import * as connection from './connection';
+import * as queue from './queue';
 import * as records from './records';
 import * as scanner from './scanner';
-import * as sender from './sender';
+import * as session from './session';
 
-type Run = { runId: string; runner: string };
+type Run = inbox.Run;
 
 export interface Requests {
-  'inbox.start': {
-    payload: { templateId: string; pageId: string; scanOnly: boolean; keys?: string[] | null };
-    result: Run;
-  };
+  /** Quét danh sách Inbox, không gửi. */
+  'inbox.scan': { payload: { pageId: string; fullScan: boolean }; result: Run };
+  'campaign.save': { payload: CampaignInput; result: string };
+  'campaign.delete': { payload: string; result: null };
+  'campaign.plan': { payload: CampaignInput; result: campaigns.PlanSummary };
+  'campaign.start': { payload: string; result: Run };
   'inbox.resume': { payload: undefined; result: Run };
-  'inbox.loaded': { payload: undefined; result: null };
-  'inbox.claim': { payload: Run & { threadId: string; name: string }; result: inbox.Claim };
+  /**
+   * Trang vừa tải (payload là địa chỉ). Trả về phiên cần chạy tiếp, hoặc hội thoại cần kiểm tra
+   * nếu tab này do nút Mở Inbox mở.
+   */
+  'inbox.loaded': { payload: string; result: Run | inboxLink.InboxCheck | null };
+  'inbox.next': { payload: Run & { href: string }; result: queue.Next };
+  'inbox.commit': { payload: Run; result: queue.Commit };
+  'inbox.unopened': { payload: Run & { status: UrlStatus }; result: null };
+  'inbox.open': { payload: string; result: null };
+  'inbox.checked': { payload: UrlStatus; result: null };
+  'inbox.claim': { payload: inbox.ClaimInput; result: inbox.Claim };
   'inbox.report': { payload: inbox.Report; result: null };
   'inbox.halt': { payload: { runId: string; reason: string }; result: null };
   'inbox.finish': { payload: Run; result: null };
@@ -29,25 +52,28 @@ export interface Requests {
   'auth.check': { payload: undefined; result: ConnectionStatus };
   'pages.list': { payload: undefined; result: Page[] };
   'pages.select': { payload: string; result: ConnectionStatus };
-  'scan.start': { payload: undefined; result: null };
+  'scan.start': { payload: { full: boolean }; result: null };
   'scan.pause': { payload: undefined; result: null };
   'scan.resume': { payload: undefined; result: null };
   'scan.cancel': { payload: undefined; result: null };
-  'send.start': { payload: { templateId: string; keys: string[] | null }; result: null };
   'send.pause': { payload: undefined; result: null };
-  'send.resume': { payload: undefined; result: null };
   'send.skip': { payload: undefined; result: null };
   'send.end': { payload: undefined; result: null };
   'send.reset': { payload: undefined; result: null };
   'customer.update': { payload: { key: string; patch: records.CustomerPatch }; result: null };
+  'customer.tag': { payload: records.TagChange; result: null };
   'customer.delete': { payload: string; result: null };
   'history.clear': { payload: undefined; result: null };
-  'template.save': { payload: Omit<Template, 'id'> & { id?: string }; result: Settings };
-  'template.delete': { payload: string; result: Settings };
-  'backup.import': {
-    payload: { kind: BackupKind; text: string; strategy: Strategy };
-    result: number;
+  'template.save': {
+    payload: { template: TemplateInput; images?: Record<string, string> };
+    result: Settings;
   };
+  'template.delete': { payload: string; result: Settings };
+  'image.fetch': { payload: string; result: FetchedImage };
+  'options.open': { payload: undefined; result: null };
+  /** Gửi file sao lưu từng đoạn, xong thì gọi backup.import. */
+  'backup.part': { payload: FilePart; result: null };
+  'backup.import': { payload: { id: string; parts: number; choices: Choices }; result: null };
 }
 
 export type RequestType = keyof Requests;
@@ -61,9 +87,23 @@ type Handlers = {
 };
 
 export const handlers: Handlers = {
-  'inbox.start': (options, tabId) => inbox.start(options, tabId),
-  'inbox.resume': (_, tabId) => inbox.resume(tabId),
-  'inbox.loaded': (_, tabId) => inbox.tabGone(tabId),
+  'inbox.scan': (options, tabId) => inbox.startScan(options, tabId),
+  'campaign.save': (input) => campaigns.save(input),
+  'campaign.delete': (id) => campaigns.remove(id),
+  'campaign.plan': (input) => campaigns.plan(input),
+  'campaign.start': (id, tabId) => campaigns.start(id, tabId),
+  'inbox.resume': async (_, tabId) => {
+    const run = await inbox.resume(tabId);
+    queue.startWatchdog();
+    return run;
+  },
+  'inbox.loaded': async (href, tabId) =>
+    (await queue.pageLoaded(tabId, href)) ?? inboxLink.pendingCheck(tabId),
+  'inbox.next': (input) => queue.next(input),
+  'inbox.commit': (run) => queue.commit(run),
+  'inbox.unopened': (input) => queue.unopened(input),
+  'inbox.open': (key) => inboxLink.openInbox(key),
+  'inbox.checked': (status, tabId) => inboxLink.reportCheck(tabId, status),
   'inbox.claim': (input) => inbox.claim(input),
   'inbox.report': (input) => inbox.report(input),
   'inbox.halt': (input) => inbox.halt(input),
@@ -84,22 +124,27 @@ export const handlers: Handlers = {
   'auth.check': () => connection.checkConnection(),
   'pages.list': () => connection.listPages(),
   'pages.select': (pageId) => connection.selectPage(pageId),
-  'scan.start': () => scanner.start(),
+  'scan.start': ({ full }) => scanner.start(full),
   'scan.pause': () => scanner.pause(),
   'scan.resume': () => scanner.resume(),
   'scan.cancel': () => scanner.cancel(),
-  'send.start': (options) => sender.start(options),
-  'send.pause': () => sender.pause(),
-  'send.resume': () => sender.resume(),
-  'send.skip': () => sender.skip(),
-  'send.end': () => sender.end(),
-  'send.reset': () => sender.reset(),
+  'send.pause': () => session.pause(),
+  'send.skip': () => session.skip(),
+  'send.end': () => session.end(),
+  'send.reset': () => session.reset(),
   'customer.update': (change) => records.updateCustomer(change),
+  'customer.tag': async (change) => records.tagCustomers(change),
   'customer.delete': (key) => records.deleteCustomer(key),
   'history.clear': () => records.clearHistory(),
-  'template.save': async (template) => records.saveTemplate(template),
+  'template.save': async (input) => records.saveTemplate(input),
   'template.delete': (id) => records.deleteTemplate(id),
-  'backup.import': ({ kind, text, strategy }) => importBackup(kind, text, strategy),
+  'image.fetch': (url) => fetchImage(url),
+  'options.open': async () => {
+    await chrome.runtime.openOptionsPage();
+    return null;
+  },
+  'backup.part': (part) => receive(part),
+  'backup.import': (input) => importBackup(input),
 };
 
 export async function handle(

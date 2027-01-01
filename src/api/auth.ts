@@ -1,5 +1,6 @@
 import { GRAPH_VERSION } from './metaApi';
 
+// Đủ để đọc hội thoại qua Conversations API; không dùng để gửi tin.
 export const SCOPES = [
   'pages_show_list',
   'pages_messaging',

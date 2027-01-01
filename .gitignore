@@ -6,3 +6,6 @@ customers.csv
 *.export.json
 *.pem
 release/
+
+# HTML chụp từ Inbox thật, có dữ liệu khách
+.claude/.task/*.html

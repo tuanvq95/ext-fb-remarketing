@@ -38,3 +38,12 @@ test('không gửi token sang domain khác', async () => {
     for await (const item of graph.paginate('x')) void item;
   }).rejects.toThrow('không thuộc Graph API');
 });
+
+test('thông báo lỗi của Meta có chứa token thì token bị che', async () => {
+  const graph = createGraphClient({
+    token: 'EAABsecret',
+    fetchFn: async () =>
+      reply(400, { error: { code: 190, message: 'Malformed access token EAABsecret' } }),
+  });
+  await expect(graph.get('me')).rejects.toThrow(/^Malformed access token …$/);
+});
