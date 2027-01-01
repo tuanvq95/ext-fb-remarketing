@@ -56,6 +56,8 @@ export function buildSelector(key: SelectorKey, el: Element, itemSelector = ''):
     return uniquePath(el.closest('[contenteditable="true"], textarea') ?? el, document);
   }
   if (key === 'send') return uniquePath(el.closest('[role="button"], button') ?? el, document);
+  // Bấm trúng một tin thì lấy cả vùng chứa, vì selector của riêng tin đó sai với khách khác.
+  if (key === 'messages') return uniquePath(el.closest('[role="region"]') ?? el, document);
   return uniquePath(el, document);
 }
 
