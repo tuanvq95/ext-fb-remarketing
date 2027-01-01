@@ -1,5 +1,8 @@
 # Plan: Tool nội bộ quét khách và gửi tin khuyến mãi cho Fanpage
 
+> **Bản cũ, đã được thay thế.** File này mô tả công cụ CLI và cách gửi bằng Send API, không còn dùng.
+> Kế hoạch hiện tại: [.claude/.task/main.md](../.claude/.task/main.md).
+
 ## 1. Kết luận trước
 
 - Quét danh sách khách: làm được bằng Meta Graph API.
