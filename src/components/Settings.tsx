@@ -1,8 +1,10 @@
 import type { Status } from '../App';
 import { LIMITS } from '../storage/settings';
-import type { Settings as SettingsData, SettingsPatch } from '../types';
+import type { Settings as SettingsData, SettingsPatch, TemplateInput } from '../types';
 import { Backup } from './Backup';
 import { Connection } from './Connection';
+import { CLEAR_HISTORY } from './History';
+import { Icon } from './Icon';
 import { request } from './request';
 import { SelectorPicker } from './Selectors';
 import { Templates } from './Templates';
@@ -10,6 +12,8 @@ import { Templates } from './Templates';
 interface Props {
   settings: SettingsData;
   notify: (status: Status) => void;
+  onPicking: (picking: boolean) => void;
+  onEditTemplate: (template: TemplateInput) => void;
 }
 
 interface NumberProps {
@@ -23,12 +27,11 @@ interface NumberProps {
 function NumberField({ label, value, range: [min, max], onCommit }: NumberProps) {
   return (
     <label className="field">
-      <span>
-        {label} ({min}–{max})
-      </span>
+      <span>{label}</span>
       <input
         key={value}
         type="number"
+        title={`Từ ${min} đến ${max}`}
         min={min}
         max={max}
         defaultValue={value}
@@ -43,8 +46,8 @@ function NumberField({ label, value, range: [min, max], onCommit }: NumberProps)
   );
 }
 
-export function Settings({ settings, notify }: Props) {
-  const { mode, send, inbox } = settings;
+export function Settings({ settings, notify, onPicking, onEditTemplate }: Props) {
+  const { send, inbox, customers } = settings;
 
   const run = async (work: () => Promise<unknown>, done: string) => {
     try {
@@ -74,73 +77,104 @@ export function Settings({ settings, notify }: Props) {
     />
   );
 
+  const timeField = (label: string, key: 'sendFrom' | 'sendTo') => (
+    <label className="field">
+      <span>{label}</span>
+      <input
+        key={send[key]}
+        type="time"
+        defaultValue={send[key]}
+        onBlur={(e) => {
+          const input = e.currentTarget;
+          if (!input.value) input.value = send[key];
+          else if (input.value !== send[key]) void save({ send: { [key]: input.value } });
+        }}
+      />
+    </label>
+  );
+
   return (
     <>
-      <section className="card">
-        <h2>Chế độ</h2>
-        {(['API', 'INBOX'] as const).map((value) => (
-          <label key={value} className="choice">
-            <input
-              type="radio"
-              name="mode"
-              checked={mode === value}
-              onChange={() => save({ mode: value })}
-            />
-            {value === 'API' ? 'API chính thức của Meta' : 'Inbox (thao tác trên trang)'}
-          </label>
-        ))}
-        {mode === 'INBOX' && (
-          <p className="warning">
-            Tự động hoá Inbox vi phạm điều khoản Meta: Page và tài khoản quản trị có thể bị khoá
-            vĩnh viễn.
-          </p>
-        )}
-      </section>
+      <Connection settings={settings} notify={notify} />
 
-      {mode === 'API' && <Connection settings={settings} notify={notify} />}
-
-      <Templates templates={settings.templates} notify={notify} />
+      <Templates templates={settings.templates} onEdit={onEditTemplate} notify={notify} />
 
       <section className="card">
         <h2>Cấu hình gửi</h2>
-        {sendField('Nghỉ giữa hai khách, giây', 'delaySec')}
-        {sendField('Số khách mỗi phiên', 'batchLimit')}
-        {sendField('Nghỉ giữa phiên, phút', 'sessionBreakMin')}
-        {sendField('Số khách tối đa mỗi ngày', 'dailyLimit')}
-        {sendField('Chờ khi có cảnh báo, phút', 'cooldownMin')}
-        {mode === 'INBOX' && (
-          <label className="choice">
-            <input
-              type="checkbox"
-              checked={send.autoSubmit}
-              onChange={(e) => save({ send: { autoSubmit: e.target.checked } })}
-            />
-            Tự động bấm gửi
-          </label>
-        )}
+        <div className="row">
+          {sendField('Tốc độ tối đa (khách/giờ)', 'maxPerHour')}
+          {sendField('Nghỉ tối thiểu (giây)', 'delaySec')}
+        </div>
+        <div className="row">
+          {sendField('Khách tối đa/phiên', 'batchLimit')}
+          {sendField('Nghỉ giữa phiên (phút)', 'sessionBreakMin')}
+        </div>
+        <div className="row">
+          {sendField('Khách tối đa/ngày', 'dailyLimit')}
+          {sendField('Chờ khi cảnh báo (phút)', 'cooldownMin')}
+        </div>
+        <div className="row">
+          {timeField('Gửi từ', 'sendFrom')}
+          {timeField('Đến', 'sendTo')}
+        </div>
+        <p className="hint">Ngoài khung giờ thì chờ. Hai giờ bằng nhau là gửi cả ngày.</p>
+        <label className="switch">
+          <span>Tự động bấm gửi</span>
+          <input
+            type="checkbox"
+            checked={send.autoSubmit}
+            onChange={(e) => save({ send: { autoSubmit: e.target.checked } })}
+          />
+        </label>
+        <h2 className="sub">Khách và quét Inbox</h2>
+        <NumberField
+          label="Coi là lâu không nhắn sau (ngày)"
+          value={customers.inactiveDays}
+          range={LIMITS.customers.inactiveDays}
+          onCommit={(inactiveDays) => save({ customers: { inactiveDays } })}
+        />
+        <div className="row">
+          {inboxField('Cuộn trống thì dừng (lần)', 'maxEmptyScrolls')}
+          {inboxField('Chờ sau khi cuộn (giây)', 'scrollWaitSec')}
+        </div>
+        <label className="switch">
+          <span>Tự quét bổ sung khi mở trình duyệt</span>
+          <input
+            type="checkbox"
+            checked={customers.autoSync}
+            onChange={(e) => save({ customers: { autoSync: e.target.checked } })}
+          />
+        </label>
+        <p className="hint">Phải tự đăng nhập lại được với Meta; nếu không, tab Khách sẽ báo.</p>
       </section>
 
-      {mode === 'INBOX' && <SelectorPicker settings={settings} notify={notify} />}
+      <SelectorPicker settings={settings} notify={notify} onPicking={onPicking} />
 
-      {mode === 'INBOX' && (
-        <section className="card">
-          <h2>Cuộn danh sách</h2>
-          {inboxField('Cuộn không có khách mới thì dừng, lần', 'maxEmptyScrolls')}
-          {inboxField('Chờ tải sau khi cuộn, giây', 'scrollWaitSec')}
-        </section>
-      )}
+      <Backup notify={notify} />
 
       <section className="card">
-        <h2>Dữ liệu</h2>
-        <Backup notify={notify} />
+        <h2>Quản lý dữ liệu</h2>
         <button
-          className="btn"
+          className="btn block"
           onClick={() => {
-            if (!confirm('Đưa cấu hình về mặc định? Template và kết nối được giữ lại.')) return;
+            if (
+              !confirm(
+                'Đưa cấu hình về mặc định? Template, kết nối và phần tử đã chọn được giữ lại.',
+              )
+            )
+              return;
             void run(() => request('settings.reset'), 'Đã reset cấu hình');
           }}
         >
-          Reset cấu hình về mặc định
+          <Icon name="reset" /> Reset cấu hình về mặc định
+        </button>
+        <button
+          className="btn danger block"
+          onClick={() => {
+            if (confirm(CLEAR_HISTORY)) void run(() => request('history.clear'), 'Đã xoá lịch sử');
+          }}
+        >
+          <Icon name="trash" /> Xoá lịch sử gửi
         </button>
       </section>
     </>

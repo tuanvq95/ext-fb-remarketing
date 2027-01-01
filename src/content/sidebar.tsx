@@ -1,6 +1,9 @@
 import { createRoot } from 'react-dom/client';
 import { App } from '../App';
+import { request } from '../components/request';
 import styles from '../styles.css?inline';
+import { runInbox } from './inbox/runner';
+import { verifyInbox } from './inbox/verify';
 
 const HOST_ID = 'fanpage-remarketing-root';
 
@@ -24,6 +27,11 @@ if (!document.getElementById(HOST_ID)) {
     if (!host.isConnected) document.documentElement.append(host);
   }).observe(document.documentElement, { childList: true });
 
-  void chrome.runtime.sendMessage({ type: 'inbox.loaded' });
+  request('inbox.loaded', location.href)
+    .then((work) => {
+      if (!work) return undefined;
+      return 'runId' in work ? runInbox(work, request) : verifyInbox(work, request);
+    })
+    .catch((error: Error) => console.warn('Fanpage Remarketing:', error.message));
   createRoot(container).render(<App />);
 }

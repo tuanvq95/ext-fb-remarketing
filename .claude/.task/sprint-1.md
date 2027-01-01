@@ -1,28 +1,44 @@
-# Sprint 1: Nền tảng extension và đăng nhập
+# Sprint 1: Giao diện mới và dọn nền
 
-4–5 ngày. Phụ thuộc: Sprint 0 đạt.
+Phụ thuộc: không. Mục tiêu: panel bên trái giống repo mẫu, chỉ còn một cách gửi là Inbox.
+
+## Đã có sẵn
+
+- Sidebar React trong Shadow DOM, 4 tab, nhớ trạng thái: [App.tsx](../../src/App.tsx), [sidebar.tsx](../../src/content/sidebar.tsx).
+- OAuth, chọn Page, lưu token: [auth.ts](../../src/api/auth.ts), [connection.ts](../../src/background/connection.ts). Chưa thử với Meta thật (S0-10).
+- Lưu cấu hình, kiểm tra khoảng giá trị: [settings.ts](../../src/storage/settings.ts).
 
 ## Task
 
-- [x] **EXT-001** Khởi tạo `package.json`, React, TypeScript, Vite; test runner chạy được.
-- [x] **EXT-002** `manifest.json` V3, quyền tối thiểu (`storage`, `identity`, `alarms`, host `graph.facebook.com`, content script trên trang Facebook đã xác định ở S0-10). Thêm `key` để extension ID và redirect URI cố định.
-- [x] **EXT-003** Sidebar trong Shadow DOM như repo tham khảo: thu gọn, mũi tên ở mép, bật/tắt bằng icon, gắn lại khi trang SPA gỡ mất.
-- [x] **EXT-004** Layout 4 tab (Gửi, Khách hàng, Cài đặt, Lịch sử), chân sidebar trạng thái, message router giữa sidebar và Service Worker.
-- [x] **EXT-005** ESLint, Prettier, TypeScript strict.
-- [x] **SET-01** Tab Cài đặt: thẻ Chế độ (API/Inbox) và Cấu hình gửi theo `main.md` mục 4; kiểm tra khoảng giá trị.
-- [x] **SET-02** Lưu `settings`, điền giá trị mặc định khi thiếu, nút reset có xác nhận.
-- [ ] **EXT-007** OAuth bằng `launchWebAuthFlow`, có kiểm tra `state`.
-- [ ] **EXT-008** Lấy danh sách Fanpage, chọn Page.
-- [ ] **EXT-009** Lấy Page token, lưu vào `chrome.storage.session`.
-- [x] **EXT-010** Chuyển `src/graph.js` sang `api/metaApi.ts`, giữ test.
-- [ ] **EXT-011** Kiểm tra token, permission, Page task; hiển thị trạng thái kết nối.
-- [x] **EXT-012** Xử lý lỗi và rate limit; lỗi 190 thì yêu cầu đăng nhập lại.
+**Giao diện**
 
-**Xong khi:** build được, load được vào Chrome, đăng nhập và chọn Page được, token không xuất hiện trong log hay `storage.local`.
+- [x] **UI-01** Chuyển panel sang mép trái: `left: 0`, rộng `min(360px, 100vw)`, cao `100vh`, viền và bóng ở bên phải. Trượt ra ngoài bên trái khi thu gọn.
+- [x] **UI-02** Nút thu gọn 22×56px ở mép phải panel, đổi chiều mũi tên; khi thu gọn thì sát mép trái màn hình.
+- [x] **UI-03** Chuyển hệ màu, chữ, thẻ, nút, công tắc, chip, tab, ô nhập, khung lỗi từ `styles.js` của repo mẫu sang [styles.css](../../src/styles.css).
+- [x] **UI-04** Bộ icon SVG, icon cho 4 tab và các nút; icon extension 16/32/48/128 trong manifest.
+- [x] **UI-05** Chân panel: chấm trạng thái xanh/vàng/đỏ, nội dung thông báo, phiên bản.
+- [x] **UI-06** Panel tự thu gọn khi chọn phần tử trên trang, chọn xong hoặc bấm Esc thì mở lại.
 
-## Ghi chú thực hiện
+**Dọn nền**
 
-- Sprint được làm khi Sprint 0 chưa chạy.
-- EXT-007, 008, 009, 011 đã có code và test với dữ liệu giả, **chưa đánh dấu xong** vì chưa chạy với Meta thật.
-- Chưa khai quyền `alarms`, thêm ở Sprint 2 khi dùng đến.
-- Đã kiểm tra trên Chromium với trang giả: load extension, mở sidebar, đổi và giữ cấu hình, gắn lại sidebar khi bị gỡ.
+- [x] **BASE-01** Bỏ gửi bằng Send API: phần gửi trong `sender.ts` (nay là [session.ts](../../src/background/session.ts)), POST trong `metaApi.ts`, `eligibility.ts` và test liên quan. Giữ các hàm phiên dùng chung (`setState`, `archive`, tạm dừng, kết thúc, reset).
+- [x] **BASE-02** Bỏ chọn chế độ API/Inbox. Tab Khách hàng có hai cách lấy khách: API (chính) và cuộn Inbox (dự phòng).
+- [x] **BASE-03** Cấu hình `version: 2` theo `main.md` mục 4: thêm `maxPerHour`, `sendFrom`, `sendTo`, `inactiveDays`; đổi mặc định và khoảng giá trị của `delaySec`, `batchLimit`, `sessionBreakMin`, `dailyLimit`.
+- [x] **BASE-04** Chuyển dữ liệu bản 1 sang bản 2: giữ giá trị người dùng đã đặt, khách, template và sổ đã gửi. Phiên gửi API dở dang thì đóng lại.
+- [x] **BASE-05** Rà quyền: OAuth chỉ xin quyền cần cho việc đọc; không bỏ quyền nào khi chưa kiểm tra lại việc quét.
+
+## Ghi chú khi làm
+
+- Số trong cấu hình bản 1 đúng bằng mặc định cũ (30 giây, 50 khách, 15 phút, 100 khách/ngày) được đổi sang mặc định mới. Số đã tự đặt khác thì giữ.
+- `inactiveDays` đã lưu trong cấu hình, chưa có ô nhập: bộ lọc dùng nó nằm ở Sprint 3.
+- Kiểu chip chưa chuyển vì chưa có chỗ dùng; làm cùng template ở Sprint 2.
+- Khung giờ gửi được kiểm tra lại ngay trước khi ghi sổ từng khách, không chỉ lúc tính giờ nghỉ.
+- BASE-05: giữ đủ 4 quyền OAuth hiện có, chưa kiểm chứng với Meta thật (S0-10).
+- **Chưa kiểm tra:** cài bản này lên Chrome với trang Facebook thật, màn hình hẹp hơn 360px, nâng cấp từ dữ liệu thật của bản cũ.
+
+**Xong khi:** so cạnh repo mẫu thấy cùng kích thước và kiểu, chỉ khác bên trái; nâng từ bản cũ không mất dữ liệu; test, lint và build đạt.
+
+**Test**
+- 正常系: mở, thu gọn, đổi tab, tải lại trang vẫn nhớ trạng thái; nâng dữ liệu bản 1.
+- 異常系: Facebook xoá phần tử panel thì gắn lại; dữ liệu cấu hình hỏng thì về mặc định.
+- 境界値: màn hình rộng 360px và hẹp hơn; giá trị cấu hình ở hai đầu khoảng; `sendFrom` bằng `sendTo`.

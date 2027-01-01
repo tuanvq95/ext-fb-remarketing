@@ -1,19 +1,21 @@
 import { createGraphClient, GraphError, INVALID_TOKEN_CODE, isTransient } from '../api/metaApi';
-import { customerKey, upsertCustomers } from '../services/customerService';
+import { customerKey, newCustomer, upsertCustomers } from '../services/customerService';
 import { extractAddress } from '../services/address';
 import { isOptOut } from '../services/optOut';
 import { extractPhone } from '../services/phone';
 import { CUSTOMERS_KEY, customersLock, getCustomers, toStored } from '../storage/customers';
 import { getSettings } from '../storage/settings';
-import { getScanState, SCAN_KEY } from '../storage/scanState';
+import { getScanState, getSynced, idleScan, SCAN_KEY, SYNCED_KEY } from '../storage/scanState';
 import { createLock, writeStorage } from '../storage/write';
 import type { Customer, ScanState, ScanStats } from '../types';
-import { getPageToken, logout } from './connection';
+import { getPageToken, login, logout, selectPage } from './connection';
 
 export const ALARM = 'scan';
 const DELAY_MS = 600;
 const PAGE_SIZE = '25';
 const FLUSH_EVERY = 10;
+/** Trừ hao giờ máy lệch với giờ Facebook. */
+const CLOCK_MARGIN_MS = 10 * 60_000;
 
 interface Conversation {
   id: string;
@@ -47,20 +49,20 @@ const setState = (change: (state: ScanState) => Partial<ScanState> | null) =>
     if (patch) await writeStorage({ [SCAN_KEY]: { ...state, ...patch } });
   });
 
-export async function start(): Promise<null> {
-  const { mode, facebook } = await getSettings();
-  if (mode !== 'API') throw new Error('Quét bằng API chỉ dùng ở chế độ API');
+/** full = false: dừng khi gặp phần đã xử lý ở lần quét trọn vẹn gần nhất. */
+export async function start(full = false): Promise<null> {
+  const { facebook } = await getSettings();
   if (!(await getPageToken())) throw new Error('Hãy đăng nhập và chọn Fanpage trong tab Cài đặt');
+  const until = full ? 0 : ((await getSynced())[facebook.pageId] ?? 0);
   await setState((state) => {
     if (state.status === 'RUNNING') throw new Error('Đang quét rồi');
     return {
+      ...idleScan(),
       status: 'RUNNING',
       runId: crypto.randomUUID(),
       pageId: facebook.pageId,
-      next: null,
-      done: [],
-      stats: emptyStats(),
-      message: '',
+      startedAt: Date.now(),
+      until,
     };
   });
   return run();
@@ -82,6 +84,26 @@ export async function cancel(): Promise<null> {
     s.status === 'RUNNING' || s.status === 'PAUSED' ? { status: 'CANCELLED' } : null,
   );
   return null;
+}
+
+/** Gọi một lần khi mở trình duyệt. Không đăng nhập ngầm được thì báo, không thử lại. */
+export async function autoSync(): Promise<void> {
+  const { customers, facebook } = await getSettings();
+  if (!customers.autoSync || !facebook.pageId) return;
+  const { status } = await getScanState();
+  if (status === 'RUNNING' || status === 'PAUSED') return;
+  try {
+    // Token mất khi đóng Chrome nên phải lấy lại.
+    if (!(await getPageToken())) {
+      await login(false);
+      await selectPage(facebook.pageId);
+    }
+    await start();
+  } catch {
+    await setState(() => ({
+      message: 'Chưa tự đồng bộ được: hãy đăng nhập trong tab Cài đặt rồi bấm Quét',
+    }));
+  }
 }
 
 async function run(): Promise<null> {
@@ -125,7 +147,7 @@ async function loop(): Promise<void> {
   }
 }
 
-async function scanPage({ runId, pageId, next, done }: ScanState): Promise<void> {
+async function scanPage({ runId, pageId, next, done, until }: ScanState): Promise<void> {
   const token = await getPageToken();
   if (!token || (await getSettings()).facebook.pageId !== pageId) {
     return pauseWith(runId, 'Đăng nhập và chọn lại đúng Fanpage rồi bấm Tiếp tục');
@@ -137,6 +159,16 @@ async function scanPage({ runId, pageId, next, done }: ScanState): Promise<void>
     next,
   );
   const known = new Map((await getCustomers()).map((c) => [customerKey(c), c]));
+
+  const caughtUp =
+    until > 0 &&
+    page.data.length > 0 &&
+    page.data.every(
+      (c) =>
+        Date.parse(c.updated_time) < until - CLOCK_MARGIN_MS &&
+        known.get(keyOf(pageId, c))?.conversationUpdatedAt === c.updated_time,
+    );
+  const last = caughtUp || !page.next;
 
   let found: Customer[] = [];
   let handled: string[] = [];
@@ -152,7 +184,11 @@ async function scanPage({ runId, pageId, next, done }: ScanState): Promise<void>
           items[CUSTOMERS_KEY] = toStored(upsertCustomers(await getCustomers(), found));
         }
         if (current.runId === runId) {
-          const finished = pageFinished && !page.next;
+          const finished = pageFinished && last;
+          // Hội thoại lỗi vẫn cho lập mốc, vì có hội thoại luôn lỗi: muốn đọc lại thì quét toàn bộ.
+          if (finished && current.status !== 'CANCELLED') {
+            items[SYNCED_KEY] = { ...(await getSynced()), [pageId]: current.startedAt };
+          }
           items[SCAN_KEY] = {
             ...current,
             stats: addStats(current.stats, stats),
@@ -195,15 +231,21 @@ async function scanPage({ runId, pageId, next, done }: ScanState): Promise<void>
   await flush(true);
 }
 
+const personOf = (pageId: string, c: Conversation) =>
+  c.participants?.data?.find((p) => p.id !== pageId);
+
+const keyOf = (pageId: string, c: Conversation) =>
+  customerKey({ pageId, psid: personOf(pageId, c)?.id ?? '', threadId: '' });
+
 async function readConversation(
   graph: Graph,
   pageId: string,
   conversation: Conversation,
   known: Map<string, Customer>,
 ): Promise<{ outcome: 'added' | 'updated' | 'unchanged' | 'failed'; customer?: Customer }> {
-  const person = conversation.participants?.data?.find((p) => p.id !== pageId);
+  const person = personOf(pageId, conversation);
   if (!person) return { outcome: 'failed' };
-  const existing = known.get(customerKey({ pageId, psid: person.id, threadId: '' }));
+  const existing = known.get(keyOf(pageId, conversation));
   if (existing?.conversationUpdatedAt === conversation.updated_time) {
     return { outcome: 'unchanged' };
   }
@@ -223,9 +265,8 @@ async function readConversation(
   return {
     outcome: existing ? 'updated' : 'added',
     customer: {
-      pageId,
+      ...newCustomer(pageId, now),
       psid: person.id,
-      threadId: '',
       conversationId: conversation.id,
       conversationLink: conversation.link ?? '',
       name: person.name ?? '',
@@ -235,9 +276,6 @@ async function readConversation(
       lastInboundAt: inbound[0] ? Date.parse(inbound[0].created_time) : null,
       conversationUpdatedAt: conversation.updated_time,
       doNotContact: Boolean(optOut),
-      contactHistory: [],
-      scannedAt: now,
-      updatedAt: now,
     },
   };
 }

@@ -49,7 +49,7 @@ export function Connection({ settings, notify }: Props) {
 
   return (
     <section className="card">
-      <h2>Kết nối API</h2>
+      <h2>Kết nối Meta</h2>
       <label className="field">
         <span>Meta App ID</span>
         <input
@@ -66,27 +66,24 @@ export function Connection({ settings, notify }: Props) {
           }}
         />
       </label>
+      {connection && (
+        <span className={`badge ${connection.state}`}>
+          {LABELS[connection.state]}
+          {connection.pageName && `: ${connection.pageName}`}
+        </span>
+      )}
+      {connected && connection.expiresAt && (
+        <p className="hint">Hết hạn lúc {new Date(connection.expiresAt).toLocaleString('vi-VN')}</p>
+      )}
       <p className="hint">
         Redirect URI cần khai báo trong Meta App:{' '}
         <code>{`https://${chrome.runtime.id}.chromiumapp.org/`}</code>
       </p>
-      {connection && (
-        <p>
-          {LABELS[connection.state]}
-          {connection.pageName && `: ${connection.pageName}`}
-          {connected && connection.expiresAt && (
-            <span className="hint">
-              {' '}
-              (hết hạn {new Date(connection.expiresAt).toLocaleString('vi-VN')})
-            </span>
-          )}
-        </p>
-      )}
       {connected && connection.missing.length > 0 && (
         <p className="warning">Thiếu quyền: {connection.missing.join(', ')}</p>
       )}
       {connected && (
-        <label className="field">
+        <label className="field" style={{ marginTop: 10 }}>
           <span>Fanpage</span>
           <select
             disabled={busy}
@@ -107,9 +104,9 @@ export function Connection({ settings, notify }: Props) {
           </select>
         </label>
       )}
-      <div className="row">
+      <div className="btn-row">
         <button
-          className="btn primary"
+          className="btn small primary"
           disabled={busy || !appId}
           onClick={() => void run(async () => apply(await request('auth.login')))}
         >
@@ -118,7 +115,7 @@ export function Connection({ settings, notify }: Props) {
         {connected && (
           <>
             <button
-              className="btn"
+              className="btn small"
               disabled={busy}
               onClick={() =>
                 void run(async () => {
@@ -130,7 +127,7 @@ export function Connection({ settings, notify }: Props) {
               Kiểm tra
             </button>
             <button
-              className="btn"
+              className="btn small"
               disabled={busy}
               onClick={() => void run(async () => apply(await request('auth.logout')))}
             >

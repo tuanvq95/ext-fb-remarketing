@@ -2,7 +2,7 @@ export const GRAPH_VERSION = 'v24.0';
 const GRAPH_ORIGIN = 'https://graph.facebook.com';
 
 // Mã lỗi rate limit của Graph API: chờ rồi thử lại.
-export const RATE_LIMIT_CODES = new Set([4, 17, 32, 613, 80006]);
+const RATE_LIMIT_CODES = new Set([4, 17, 32, 613, 80006]);
 export const INVALID_TOKEN_CODE = 190;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -24,19 +24,17 @@ function withoutToken(next: string | undefined): string | null {
 export class GraphError extends Error {
   readonly code?: number;
   readonly status?: number;
-  readonly subcode?: number;
 
-  constructor(message: string, code?: number, status?: number, subcode?: number) {
+  constructor(message: string, code?: number, status?: number) {
     super(message);
     this.name = 'GraphError';
     this.code = code;
     this.status = status;
-    this.subcode = subcode;
   }
 }
 
 interface GraphBody {
-  error?: { message?: string; code?: number; error_subcode?: number };
+  error?: { message?: string; code?: number };
   data?: unknown[];
   paging?: { next?: string };
 }
@@ -71,7 +69,8 @@ export function createGraphClient({
         const body = (await res.json()) as GraphBody;
         if (res.ok && !body.error) return body as T;
         error = new GraphError(
-          body.error?.message ?? `HTTP ${res.status}`,
+          // Lỗi token sai dạng của Meta chép lại cả token; lỗi này được hiện và lưu xuống máy.
+          body.error?.message?.replaceAll(token, '…') ?? `HTTP ${res.status}`,
           body.error?.code,
           res.status,
         );
@@ -90,29 +89,6 @@ export function createGraphClient({
   }
 
   return {
-    /** Gửi một tin trong cửa sổ 24 giờ. KHÔNG tự thử lại: có thể gửi trùng. */
-    async sendText(pageId: string, psid: string, text: string): Promise<void> {
-      let res: Response;
-      let body: GraphBody;
-      try {
-        res = await fetchFn(buildUrl(`${pageId}/messages`), {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            recipient: { id: psid },
-            messaging_type: 'RESPONSE',
-            message: { text },
-          }),
-          signal: AbortSignal.timeout(30_000),
-        });
-        body = (await res.json()) as GraphBody;
-      } catch (cause) {
-        throw new GraphError(`Lỗi mạng: ${cause instanceof Error ? cause.message : cause}`);
-      }
-      if (res.ok && !body.error) return;
-      const { message, code, error_subcode } = body.error ?? {};
-      throw new GraphError(message ?? `HTTP ${res.status}`, code, res.status, error_subcode);
-    },
     get: <T>(path: string, params?: Record<string, string>) => request<T>(buildUrl(path, params)),
     /** Một trang kết quả; truyền next để lấy đúng trang đã lưu. */
     async page<T>(path: string, params: Record<string, string>, next: string | null) {

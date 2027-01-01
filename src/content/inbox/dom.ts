@@ -1,7 +1,38 @@
 export const textOf = (el: Element): string =>
   ((el as HTMLElement).innerText ?? el.textContent ?? '').trim();
 
-export const squash = (text: string) => text.replace(/[\s\u200B]+/g, '');
+/** Bỏ khoảng trắng và ký tự chọn kiểu emoji (U+FE0F) để so nội dung. */
+export const squash = (text: string) => text.normalize('NFC').replace(/\s|\u200B|\uFE0F/g, '');
+
+/** Facebook hiển thị emoji bằng <img alt="☕️"> nên innerText bỏ sót. */
+function withEmoji(el: Element): Element {
+  const copy = el.cloneNode(true) as Element;
+  for (const img of copy.querySelectorAll('img[alt]')) {
+    const alt = img.getAttribute('alt')!;
+    // Ảnh đại diện và dấu "đã xem" có alt là chữ: không tính.
+    if (alt && !/\p{L}/u.test(alt)) img.replaceWith(alt);
+  }
+  return copy;
+}
+
+/** Nội dung tin để so khớp. */
+export const contentOf = (el: Element) => squash(withEmoji(el).textContent ?? '');
+
+export const nameOf = (el: Element | null) =>
+  el ? (withEmoji(el).textContent ?? '').replace(/\s+/g, ' ').trim() : '';
+
+/** Các chữ trên đầu hội thoại, không tính nút và liên kết (ví dụ tên nhân viên được giao). */
+export function headerTexts(header: Element): string[] {
+  const copy = withEmoji(header);
+  const whole = copy.textContent ?? '';
+  copy.querySelectorAll('button, a, [role="button"], [role="menu"]').forEach((el) => el.remove());
+  return [whole, copy.textContent ?? '', ...[...copy.querySelectorAll('*')].map(nameOf)]
+    .map(squash)
+    .filter(Boolean);
+}
+
+export const headerShows = (header: Element | null, name: string) =>
+  header !== null && squash(name) !== '' && headerTexts(header).includes(squash(name));
 
 export function query(root: ParentNode, selector: string): HTMLElement | null {
   try {
@@ -19,12 +50,21 @@ export function queryAll(selector: string): HTMLElement[] {
   }
 }
 
+/**
+ * Mở hội thoại của một dòng. Bấm vào tên để sự kiện nổi lên dòng; không bấm liên kết đầu tiên
+ * vì trên Business Inbox đó là nút "Chuyển đến thư mục Xong".
+ */
+export const openRow = (row: HTMLElement, nameSelector: string) =>
+  (query(row, nameSelector) ?? row).click();
+
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Tab chạy nền bị Chrome kéo dài từng nhịp nên phải xét cả giờ thật. */
 export async function waitFor(check: () => boolean, timeoutMs: number, stepMs = 200) {
+  const deadline = Date.now() + timeoutMs;
   for (let waited = 0; ; waited += stepMs) {
     if (check()) return true;
-    if (waited >= timeoutMs) return false;
+    if (waited >= timeoutMs || Date.now() >= deadline) return false;
     await sleep(stepMs);
   }
 }
@@ -32,7 +72,7 @@ export async function waitFor(check: () => boolean, timeoutMs: number, stepMs = 
 const isField = (el: Element): el is HTMLInputElement | HTMLTextAreaElement =>
   el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement;
 
-export const composerText = (el: Element) => squash(isField(el) ? el.value : textOf(el));
+export const composerText = (el: Element) => (isField(el) ? squash(el.value) : contentOf(el));
 
 function placeCaretAtEnd(el: HTMLElement) {
   const range = document.createRange();
@@ -70,6 +110,19 @@ export async function fill(composer: HTMLElement, text: string): Promise<boolean
     if (line) document.execCommand('insertText', false, line);
   });
   return waitFor(done, 1000, 100);
+}
+
+/** Xoá chữ do extension điền. */
+export function clear(composer: HTMLElement): void {
+  if (isField(composer)) {
+    const proto = Object.getPrototypeOf(composer) as object;
+    Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(composer, '');
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    return;
+  }
+  composer.focus();
+  window.getSelection()?.selectAllChildren(composer);
+  document.execCommand('delete');
 }
 
 export function scrollContainer(el: HTMLElement): HTMLElement | null {

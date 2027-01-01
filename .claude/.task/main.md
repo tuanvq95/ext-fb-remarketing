@@ -1,242 +1,316 @@
-# Extension quản lý khách Fanpage và gửi tin khuyến mãi
+# Extension quản lý khách Fanpage và gửi tin theo chiến dịch
 
-Tài liệu chính: yêu cầu, quyết định và tiến độ. Chi tiết từng task nằm trong các file `sprint-*.md` cùng thư mục.
-Tài liệu này thay cho `docs/PLAN.md` (bản CLI). Bản gốc: `main.original.md`.
+Tài liệu chính: yêu cầu đã chốt, thiết kế và tiến độ. Chi tiết từng task nằm trong các file `sprint-*.md` cùng thư mục.
+Bản gốc: [main.original.md](main.original.md) (giữ nguyên). Chỗ nào hai file khác nhau thì theo file này, lý do ở mục 2.
 
 ## 1. Kết luận trước
 
-- Sản phẩm: Chrome Extension (Manifest V3) dùng nội bộ, không backend, không database.
-- Extension có **2 chế độ**, chọn trong tab Cài đặt.
-- Chưa có gì được kiểm chứng với Meta. Sprint 0 quyết định chế độ nào làm được.
+- Chrome Extension (Manifest V3) dùng nội bộ, không backend, không database.
+- **Lấy khách bằng Meta API, gửi bằng giao diện Meta Business Inbox.** Không gửi bằng Send API.
+- Gửi cho **toàn bộ khách đã lưu**, không giới hạn 24 giờ. Hội thoại nào Inbox không cho nhập tin thì bỏ qua và ghi lý do.
+- Giữ code React + TypeScript hiện có và cải tiến, không viết lại.
+- Giao diện theo repo [ext-auto-post-comment](https://github.com/tuanvq95/ext-auto-post-comment), panel đặt **bên trái**.
+- **Điểm chưa biết lớn nhất:** ID từ API có mở đúng hội thoại trên Inbox không. Sprint 0 trả lời; chưa đạt thì chưa làm Sprint 4.
 
-| | Chế độ API | Chế độ Inbox |
+## 2. Quyết định đã chốt (2027-01-01)
+
+| # | Quyết định | Khác bản gốc |
 |---|---|---|
-| Quét khách | Graph API | Cuộn danh sách hội thoại trên Inbox |
-| Gửi | Send API, chỉ khách trong 24 giờ | Mở từng hội thoại, dán template, gửi |
-| Định danh khách | `pageId + psid` | `pageId + threadId` |
-| Cần đăng nhập OAuth | Có | Không (dùng phiên Facebook đang đăng nhập) |
-| Rủi ro khoá Page | Thấp | **Cao**, cần văn bản chấp nhận rủi ro |
+| 1 | Gửi cho toàn bộ khách, kể cả quá 24 giờ | Mục 1.1, 5.4, 8.4 yêu cầu chỉ gửi khách đủ điều kiện theo chính sách |
+| 2 | Bỏ gửi bằng Send API (đã thử: chỉ gửi được khách trong 24 giờ) | Giống bản gốc |
+| 3 | Giữ React + TypeScript, sidebar trong trang | Mục 2 và 13 ghi JavaScript, popup và trang riêng |
+| 4 | Giữ quét bằng cách cuộn Inbox làm dự phòng | Bản gốc không có |
+| 5 | Thêm từ Autoinbox: lọc theo thời gian và số điện thoại, tag nội bộ, khung giờ gửi | Bản gốc không có |
+| 6 | Template có ảnh, link, xem trước và các tính năng như repo mẫu (mục 5) | Mở rộng mục 7 |
+| 7 | Xác minh hội thoại ngay lúc gửi, không mở trước toàn bộ URL | Mục 8.4 bắt xác minh trước, tức mở mỗi khách 2 lần |
+| 8 | Lưu dữ liệu ảnh, không lưu đường dẫn file | Mục 12.4 lưu `image_path`, extension không tự đọc lại được |
+| 9 | Giữ "Không liên hệ", sổ chống gửi trùng, giới hạn mỗi ngày | Bản gốc không nhắc |
+| 10 | Mục tiêu tốc độ: **500 khách mỗi giờ**, có cài đặt giới hạn tốc độ | Ví dụ mục 9.4 (nghỉ 30 giây, 20 khách/phiên, nghỉ 300 giây) chỉ đạt khoảng 80 khách mỗi giờ |
+| 11 | Người chạy chịu trách nhiệm về rủi ro với Page; **không** cần ô tick xác nhận trách nhiệm | |
+| 12 | Hiện dùng 1 máy, 1 Page. Chuyển máy bằng xuất và nhập file, không đồng bộ tự động | Bản gốc yêu cầu nhiều Page: vẫn lưu theo `pageId`, phần nhiều Page làm sau |
+| 13 | Mở hội thoại bằng URL trước, không được mới quét Inbox | |
 
-Người dùng tự chuyển chế độ. Extension không tự chuyển khi API lỗi, và không dùng chế độ Inbox để gửi tiếp sau khi Meta đã cảnh báo hoặc hạn chế Page.
+## 3. Tiến độ
 
-## 2. Tiến độ
+| Sprint | Nội dung | Phụ thuộc | Trạng thái |
+|---|---|---|---|
+| [0](sprint-0.md) | Kiểm chứng mở hội thoại và gửi qua Inbox | Không | Đang làm (API đã lấy được khách) |
+| [1](sprint-1.md) | Giao diện mới bên trái, dọn Send API, nâng cấu hình | Không | Đã code, test đạt; chờ thử trên Chrome thật |
+| [2](sprint-2.md) | Template có ảnh và link | Sprint 1 | Đã code và test tự động, chưa thử trên Facebook thật |
+| [3](sprint-3.md) | Khách hàng: đồng bộ, lọc, tag, URL Inbox | Sprint 1; phần URL cần Sprint 0 | Đã code và test tự động, chưa thử trên Facebook thật |
+| [4](sprint-4.md) | Chiến dịch và gửi tự động qua URL | **Sprint 0 đạt**, Sprint 2, 3 | Đã code và test tự động trước khi có kết quả Sprint 0, chưa gửi thử trên Facebook thật |
+| [5](sprint-5.md) | Lịch sử, sao lưu, nhận diện giao diện | Sprint 2, 4 | Đã code và test tự động, chưa thử trên Facebook thật |
+| [6](sprint-6.md) | Kiểm thử thật và bàn giao | Tất cả | Đang làm: xong phần không cần Page thật, đã đóng gói 0.2.0; còn QA-01, QA-02 |
 
-| Sprint | Nội dung | Ước lượng (1 developer) | Trạng thái |
-|---|---|---:|---|
-| [0](sprint-0.md) | Kiểm chứng (Go/No-Go) | 2–3 ngày | Chưa bắt đầu |
-| [1](sprint-1.md) | Nền tảng, tab Cài đặt, đăng nhập | 4–5 ngày | Đang làm (chờ kiểm chứng đăng nhập) |
-| [2](sprint-2.md) | Lưu trữ, quét bằng API, sao lưu | 4–5 ngày | Đang làm (chờ kiểm chứng với Meta) |
-| [3](sprint-3.md) | Quản lý khách, template, gửi bằng API | 6–8 ngày | Đang làm (chờ kiểm chứng với Meta) |
-| [4](sprint-4.md) | Chế độ Inbox: cuộn quét và gửi | 7–9 ngày | Đang làm (chờ thử trên Inbox thật) |
-| [5](sprint-5.md) | Kiểm thử và bàn giao | 2–3 ngày | Đang làm (chờ thử với Meta thật) |
-| **Tổng** | | **25–33 ngày công** | |
+Sprint 1 và 2 không cần chờ Sprint 0.
 
-Ước lượng là con số thô, chưa tính thời gian chờ Meta App Review, và sẽ tính lại sau Sprint 0.
-
-Nếu API không dùng được: làm Sprint 1 (bỏ phần OAuth), các task lưu trữ, template, lịch sử, rồi Sprint 4.
-
-Quy ước: đánh dấu `[x]` trong file sprint khi task xong, rồi cập nhật cột Trạng thái (`Chưa bắt đầu` / `Đang làm` / `Xong` / `Bị chặn`).
-
-## 3. Phạm vi
-
-### Trong MVP
-
-1. Tab Cài đặt: chọn chế độ, template, thời gian nghỉ, giới hạn, selector, sao lưu.
-2. Đăng nhập Facebook bằng OAuth, chọn Fanpage (chế độ API).
-3. Quét và lưu khách (tên, số điện thoại nếu có, thời gian khách nhắn cuối).
-4. Tìm kiếm, lọc, xem, sửa, xoá khách; đánh dấu Do Not Contact.
-5. Gửi tin theo template, có xác nhận; lịch sử gửi.
-6. Export/Import JSON.
-
-### Để sau MVP
-
-- [x] Tự trích địa chỉ từ tin của khách (chế độ API).
-- [x] Thống kê khách (trong tab Khách hàng).
-- [x] Đánh dấu xác nhận số điện thoại/địa chỉ.
-- [x] Khách nhắn từ chối thì tự đánh dấu Không liên hệ (chế độ API).
-- [ ] Gửi kèm ảnh.
-
-### Ngoài phạm vi
-
-- Xác định khách đã mua hàng; đơn hàng, thanh toán, giao hàng.
-- Backend, database, IndexedDB, Dexie.
-- Né hệ thống phát hiện của Meta (ngẫu nhiên hoá để giả người, đổi fingerprint, vượt captcha, v.v.).
+Quy ước: đánh dấu `[x]` khi task xong, rồi cập nhật cột Trạng thái (`Chưa bắt đầu` / `Đang làm` / `Xong` / `Bị chặn`). Task chỉ chạy trên trang giả thì chưa tính là xong nếu task đó yêu cầu thử với Meta thật.
 
 ## 4. Giao diện
 
-Giao diện làm theo [ext-auto-post-comment](https://github.com/tuanvq95/ext-auto-post-comment): sidebar bên phải trang Facebook (Shadow DOM), thu gọn được bằng mũi tên ở mép hoặc icon extension. Gồm 4 tab **Gửi** | **Khách hàng** | **Cài đặt** | **Lịch sử**; chân sidebar có chấm trạng thái, chế độ đang dùng và phiên bản.
+Sidebar chèn vào trang Facebook và Business Inbox (Shadow DOM), kích thước và kiểu theo repo mẫu:
 
-```text
-┌ Fanpage Remarketing                 [>] ┐
-│ [Gửi] [Khách hàng] [Cài đặt] [Lịch sử]  │
-│ Template: [ Khuyến mãi        v ]       │
-│ Xem trước: Chào Nguyễn Văn A, ...       │
-│ Đã gửi 12 | Bỏ qua 3 | Lỗi 0 | Còn 85   │
-│ [Bắt đầu] [Dừng] [Kết thúc] [Reset]     │
-│ ● Đang nghỉ 0:24 · Inbox          v0.1  │
-└─────────────────────────────────────────┘
-```
+| Thuộc tính | Giá trị |
+|---|---|
+| Vị trí | Cố định, sát mép **trái**, từ đỉnh đến đáy màn hình |
+| Rộng | `min(360px, 100vw)` |
+| Nút thu gọn | 22×56px, giữa chiều cao, ở mép phải của panel; thu gọn thì nằm sát mép trái màn hình |
+| Bật/tắt | Nút ở mép hoặc icon extension, nhớ trạng thái |
 
-| Nút | Tác dụng | Chạy lại được không |
+Panel nằm đè lên trang, nên che menu và danh sách hội thoại của Inbox. Khi bấm "Chọn lại" phần tử, panel tự thu gọn rồi mở lại.
+
+Thứ tự các thẻ theo `ext-auto-post-comment` (tab TASK, SETTINGS, LỊCH SỬ), thêm tab **Khách** vì mẫu không có phần quản lý khách:
+
+| Tab | Các thẻ từ trên xuống | Khác mẫu |
 |---|---|---|
-| Bắt đầu | Xác nhận rồi mở phiên mới | |
-| Dừng | Tạm dừng, giữ tiến độ; nút đổi thành **Tiếp tục** | Tiếp tục đúng chỗ |
-| Bỏ qua | Bỏ khách hiện tại, sang khách kế | |
-| Kết thúc | Đóng phiên, lưu tổng kết vào Lịch sử | Không, phải Bắt đầu phiên mới |
-| Reset | Xoá tiến độ và bộ đếm của phiên (hỏi xác nhận) | Không xoá khách, lịch sử, sổ đã gửi |
+| Gửi | Chiến dịch, Template, Người nhận, Nội dung, Xem trước nội dung, Điều khiển, Phiên hiện tại, Giới hạn hiện tại, Đã chạy | "Chiến dịch" thay "Chế độ"; "Người nhận" thay "Phạm vi" |
+| Khách | Cách quét, Điều khiển quét, Trạng thái quét, Thống kê, Bộ lọc, Danh sách khách | Mẫu không có |
+| Cài đặt | Kết nối Meta, Template tin nhắn, Cấu hình gửi, Nhận diện giao diện Inbox, Sao lưu & khôi phục, Quản lý dữ liệu | Thêm "Kết nối Meta" ở đầu vì hay phải đăng nhập lại |
+| Lịch sử | Lịch sử gửi (lọc, tìm, xuất, xoá), Chiến dịch, Từng khách | Thêm danh sách chiến dịch |
 
-Không nút nào làm mất **sổ đã gửi**, nên chạy lại không gửi trùng nội dung (mục 7).
+Màn hình soạn template nằm trong tab Cài đặt: thông tin, Hình ảnh, Xem trước, rồi Huỷ và Lưu template ở cuối. Sang tab khác thì phần đang soạn và phần đang nhập ở tab Gửi vẫn còn.
 
-Tab Cài đặt làm theo tab SETTINGS của repo trên:
+| Nút | Tác dụng |
+|---|---|
+| Xem trước | Cuộn tới tin đúng như khách nhận, gồm ảnh |
+| Bắt đầu | Hiện bản tóm tắt người nhận và nội dung, bấm xác nhận rồi mới chạy |
+| Tạm dừng, Tiếp tục | Giữ tiến độ, chạy tiếp đúng chỗ |
+| Kết thúc | Đóng chiến dịch, lưu tổng kết, không chạy tiếp được |
+| Reset | Xoá tiến độ trên màn hình. Không xoá khách, lịch sử, sổ đã gửi |
+| Bỏ qua khách kế tiếp | Chỉ hiện khi đang có phiên |
 
-| Thẻ | Nội dung | Chế độ |
-|---|---|---|
-| Chế độ | Chọn API hoặc Inbox | Cả hai |
-| Kết nối API | App ID, đăng nhập, chọn Page, trạng thái quyền | API |
-| Template | Thêm, sửa, nhân bản, xoá, bật/tắt | Cả hai |
-| Cấu hình gửi | Các khoá ở bảng dưới | Cả hai |
-| Cuộn danh sách | `maxEmptyScrolls`, `scrollWaitSec` | Inbox |
-| Nhận diện giao diện | Kiểm tra từng selector, bấm "Chọn lại" để chỉ phần tử trên trang | Inbox |
-| Dữ liệu | Sao lưu, khôi phục (Gộp hoặc Thay thế), reset cấu hình, xoá lịch sử | Cả hai |
+**Nội dung** cho sửa tạm tin của riêng chiến dịch, lưu trong `campaign.content`, không đổi template. Nội dung khác thì tính là tin khác khi xét gửi trùng.
 
-| Khoá | Ý nghĩa | Mặc định tạm | Khoảng |
+**Khách hàng** hiển thị dạng thẻ vì 9 cột ở mục 5.2 bản gốc không vừa 360px. Thẻ có ô chọn, ảnh đại diện, tên, lần nhắn cuối, tag, trạng thái gửi. PSID, Conversation ID và nút mở Inbox nằm trong phần chi tiết.
+
+| Khoá | Ý nghĩa | Mặc định | Khoảng |
 |---|---|---:|---|
-| `delaySec` | Nghỉ giữa hai khách | 30 | 5–3600 |
-| `batchLimit` | Số khách mỗi phiên | 50 | 1–200 |
-| `sessionBreakMin` | Nghỉ giữa phiên rồi tự chạy tiếp | 15 | 1–1440 |
-| `dailyLimit` | Số khách tối đa mỗi ngày | 100 | 1–1000 |
-| `cooldownMin` | Chờ sau khi gặp cảnh báo, không tự chạy tiếp | 30 | 1–1440 |
-| `autoSubmit` | Tự bấm gửi; tắt thì người dùng tự bấm (chế độ Inbox) | bật | |
-| `maxEmptyScrolls` | Cuộn liên tiếp không có khách mới thì dừng | 3 | 1–10 |
-| `scrollWaitSec` | Chờ trang tải sau mỗi lần cuộn | 5 | 1–60 |
+| `maxPerHour` | Giới hạn tốc độ gửi (khách/giờ) | 500 | 10–1000 |
+| `delaySec` | Nghỉ tối thiểu giữa hai khách | 2 | 1–3600 |
+| `batchLimit` | Số khách mỗi phiên | 500 | 1–1000 |
+| `sessionBreakMin` | Nghỉ giữa phiên rồi tự chạy tiếp | 5 | 1–1440 |
+| `dailyLimit` | Số khách tối đa mỗi ngày | 1000 | 1–10000 |
+| `sendFrom`, `sendTo` | Khung giờ gửi trong ngày; ngoài khung thì chờ | 08:00–21:00 | |
+| `cooldownMin` | Chờ sau cảnh báo của Meta, không tự chạy tiếp | 30 | 1–1440 |
+| `autoSubmit` | Tự bấm gửi; tắt thì người dùng tự bấm | bật | |
+| `inactiveDays` | Không nhắn quá số ngày này thì coi là "lâu không tương tác" | 90 | 1–3650 |
+| `autoSync` | Tự quét bổ sung khi mở trình duyệt | tắt | |
+| `maxEmptyScrolls`, `scrollWaitSec` | Dùng khi quét bằng cách cuộn Inbox | 3, 5 | 1–10, 1–60 |
 
-## 5. Rủi ro và blocker
+### Tốc độ
 
-| Mức | Nội dung | Xử lý |
+Mục tiêu **500 khách/giờ**, tức 7,2 giây cho mỗi khách, tính cả mở hội thoại, điền, tải ảnh, xác nhận và nghỉ.
+
+- `maxPerHour` giới hạn tốc độ: hai lần bắt đầu gửi cách nhau ít nhất `3600 / maxPerHour` giây. Xử lý xong sớm thì chờ cho đủ, xử lý chậm hơn thì không dồn bù.
+- `delaySec` là khoảng nghỉ tối thiểu sau mỗi khách. Giá trị nào làm chậm hơn thì theo giá trị đó.
+- Với `delaySec` 2 giây, phần xử lý phải xong trong khoảng 5,2 giây. Mở URL có tải lại trang nên chưa chắc đạt; S0-11 đo.
+- Không đổi lấy tốc độ bằng cách bỏ xác minh đúng khách, bỏ xác nhận đã gửi hoặc bỏ ghi sổ.
+
+## 5. Tính năng lấy từ repo mẫu
+
+| Tính năng | Extension hiện tại | Sprint |
 |---|---|---|
-| Blocker | Inbox có thể không nhận thao tác từ content script | Thử ở Sprint 0, không đạt thì bỏ chế độ Inbox |
-| Nghiêm trọng | Chế độ Inbox vi phạm điều khoản Meta: Page và tài khoản quản trị có thể bị **khoá vĩnh viễn** | Người chịu trách nhiệm Page xác nhận bằng văn bản trước Sprint 4 |
-| Cao | OAuth không có backend chỉ lấy được token ngắn hạn (dự kiến 1–2 giờ, chưa kiểm chứng) vì đổi token dài hạn cần App Secret | Đo ở Sprint 0; đăng nhập lại rồi chạy tiếp. Nếu quá bất tiện, chuyển sang dán Page token |
-| Cao | API có thể chỉ trả về người có vai trò trong App | Kiểm tra ở Sprint 0, có thể cần App Review |
-| Cao | Nhầm khách trùng tên trên Inbox | Theo ID hội thoại; không xác định chắc thì `SKIPPED` |
-| Cao | Một khách được quét ở cả 2 chế độ thành 2 bản ghi, có thể gửi trùng | Ghép bằng `conversationLink` nếu Sprint 0 cho phép; nếu không, cảnh báo khi đổi chế độ giữa chiến dịch |
-| Cao | Khách nhận tin quảng cáo không mong muốn, chặn hoặc báo cáo Page | Do Not Contact, nội dung có cách từ chối, giới hạn mỗi phiên và mỗi ngày |
-| Trung bình | Giao diện Facebook thay đổi | Kiểm tra và chọn lại selector trong Cài đặt; dừng ngay khi không nhận ra |
-| Trung bình | Service Worker bị dừng giữa chừng | Checkpoint, `chrome.alarms` |
-| Trung bình | API chỉ trả khoảng 20 tin gần nhất mỗi hội thoại | Chấp nhận thiếu số điện thoại trong tin cũ |
+| Tải ảnh từ máy, thêm ảnh bằng URL, xoá, xem ảnh nhỏ | Đã có | 2 |
+| Nén ảnh về JPEG, cạnh dài tối đa 1280px | Đã có | 2 |
+| Mô tả template, danh sách link, vị trí link | Đã có | 2 |
+| Chèn biến bằng nút, biến ngày giờ, nội dung nhập thêm | Đã có | 2 |
+| Xem trước trực tiếp khi soạn | Đã có | 2 |
+| Màn hình soạn riêng, dòng tóm tắt số ảnh và link | Đã có | 2 |
+| Kiểu thẻ, nút, icon, thông báo, chân panel | Kiểu đơn giản, panel 340px bên phải | 1 |
+| Lọc, tìm, xuất JSON trong Lịch sử | Chỉ có danh sách phiên | 5 |
+| Kiểm tra từng phần tử, Reset, Chẩn đoán, sửa JSON | Chỉ có Kiểm tra và Chọn | 5 |
+| Sao lưu một file, chọn phần cần nhập, xem dung lượng | Hai file riêng | 5 |
+| Trang cấp quyền tải ảnh từ URL | Đã có | 2 |
+| Sửa tạm nội dung khi chạy, không đổi template; thứ tự thẻ và nút như mẫu | Sắp xếp khác mẫu | Sau sprint 6 |
 
-## 6. Công nghệ và kiến trúc
+Không lấy: đăng nhóm, comment bài viết, và khoảng nghỉ ngẫu nhiên (mục 11.4 bản gốc không cho đặt tốc độ nhằm né hệ thống chống spam). Giữ khoảng nghỉ cố định.
 
-Manifest V3, React, TypeScript, Vite, sidebar chèn bằng content script, `chrome.storage.local`.
+## 6. Phạm vi
+
+**Làm:** kết nối Meta, nhiều Page, đồng bộ khách, tìm/lọc/tag, template có ảnh, chiến dịch, gửi qua Inbox, lịch sử, sao lưu.
+
+**Không làm:** video và tài liệu đính kèm, tag từ Pancake, lọc theo từ khoá trong tin nhắn, chatbot, đơn hàng, backend, né hệ thống phát hiện của Meta (giả người, đổi fingerprint, vượt captcha).
+
+## 7. Kiến trúc
 
 ```text
-Sidebar (React, Shadow DOM): Gửi | Khách hàng | Cài đặt | Lịch sử
-        | message passing
-Service Worker: auth, scanner, sender, message router
-        |                    |                      |
-Meta Graph API        chrome.storage        Content script trên Inbox
-(chế độ API)          (dùng chung)          (chế độ Inbox)
+Sidebar (React, Shadow DOM, bên trái)
+        | message
+Service Worker: đồng bộ khách | điều khiển chiến dịch | lưu trữ
+        |                            |
+   Meta Graph API          chuyển tab Inbox sang URL của khách
+   (chỉ đọc)                         |
+                           Content script: xác minh, điền, đính ảnh, gửi, báo kết quả
 ```
+
+**Thay đổi chính:** hiện tại vòng lặp gửi nằm trong trang Inbox. Mở URL cho từng khách làm trang tải lại và vòng lặp mất. Vì vậy Service Worker giữ hàng đợi; mỗi lần trang tải xong, content script chỉ xử lý đúng một khách.
+
+Luồng cho một khách:
+
+1. Service Worker kiểm tra: còn trong khung giờ, chưa đủ giới hạn ngày, không "Không liên hệ", chưa nhận nội dung này.
+2. Ghi bước `OPENING`, chuyển tab sang URL của khách.
+3. Content script xác minh ID trên URL và tên khách.
+4. Điền nội dung, đính ảnh, chờ ảnh tải xong, kiểm tra lại lần cuối.
+5. Ghi `SENDING` và sổ đã gửi, rồi mới bấm gửi.
+6. Thấy tin hiện trong hội thoại thì `SENT`; không chắc thì `UNKNOWN`.
+7. Nghỉ theo cấu hình, sang khách kế.
+
+Trang tải lại ở bước `OPENING` thì làm lại khách đó. Trang tải lại ở `SENDING` thì ghi `UNKNOWN`, không gửi lại.
+
+URL Inbox:
 
 ```text
-public/manifest.json
-src/
-  background/serviceWorker.ts
-  content/inboxScanner.ts, inboxSender.ts, filler.ts, selectors.ts, picker.ts
-  api/auth.ts, metaApi.ts
-  storage/storage.ts
-  services/scanner.ts, phone.ts, customerService.ts, templateService.ts, sender.ts
-  content/sidebar.tsx
-  components/Send.tsx, Customers.tsx, Settings.tsx, History.tsx
-  types/index.ts
-  App.tsx, main.tsx
+https://business.facebook.com/latest/inbox/all/?asset_id={PAGE_ID}&mailbox_id={PAGE_ID}&selected_item_id={ID}&thread_type=FB_MESSAGE
 ```
 
-- Graph client đã chuyển sang `src/api/metaApi.ts`; code CLI cũ không còn.
-- Từ repo tham khảo, chuyển sang TypeScript: cách dán nội dung vào ô soạn (`filler.js`), chọn lại selector (`registry.js`, `picker.js`), bố cục tab SETTINGS (`view-settings.js`).
+`{ID}` lấy từ trường nào của API do Sprint 0 quyết định. Không tự suy từ PSID khi chưa kiểm chứng.
 
-## 7. Quy tắc nghiệp vụ
+**Thứ tự mở hội thoại:**
+
+1. Mở bằng URL.
+2. URL không mở được, mở sai người hoặc khách chưa có ID: đưa vào hàng đợi dự phòng, chưa gửi.
+3. Hết lượt URL thì quét danh sách Inbox một lần để tìm các khách còn lại, đối chiếu ID và tên rồi mới gửi. Không tìm thấy thì `SKIPPED`.
+
+### Cấu trúc trang Inbox thật
+
+Đọc từ HTML người dùng cung cấp (2027-01-01), gồm danh sách và một hội thoại đang mở:
+
+| Thành phần | Nhận diện |
+|---|---|
+| Vùng danh sách | `[data-pagelet="BizP13NInboxUinifiedThreadListView"]`, bên trong có khung cuộn |
+| Một dòng hội thoại | `[data-maiba-contact-id][data-maiba-contact-type="fb_user"]` |
+| ID khách trên Inbox | Giá trị `data-maiba-contact-id` |
+| Tên khách | `[data-surface$="/lib:thread_title"]` trong dòng |
+| Giờ tin cuối | `abbr.timestamp[data-utime]`, tính bằng giây |
+| Đầu hội thoại đang mở | `[data-pagelet="BizInboxDetailViewHeaderSectionWrapper"]`; tên khách là chữ thường bên trong, không có thuộc tính riêng |
+| Ô soạn tin | `[contenteditable="true"][role="textbox"][data-lexical-editor="true"]` |
+| Nút gửi | `[role="button"][aria-label="Gửi"]`; có vẻ bị ẩn khi ô soạn trống, lúc đó hiện "Gửi lượt thích" |
+| Nút đính kèm | `[role="button"][aria-label="Đính kèm file"]`; mở hộp thoại chọn file của trình duyệt (người dùng báo). Mẫu không có sẵn `input[type=file]`, nhưng có vùng thả "Kéo liên kết/tệp vào đây" |
+| Vùng tin nhắn | `[role="region"]` có `aria-label` bắt đầu bằng "Vùng chứa danh sách tin nhắn" |
+| Một tin nhắn | `[data-message-id]`, giá trị dạng `mid.$…`, mỗi tin một mã |
+| Ảnh đã gửi | Liên kết có `aria-label` bắt đầu bằng "Hình ảnh đính kèm:", nằm trong tin; nhiều ảnh gửi cùng lúc chung một tin |
+| Dấu đã xem | `img[alt*="đã xem lúc"]`, nằm ngoài tin |
+
+- Đầu hội thoại còn có nút Spam, Xoá, Theo dõi, Đã đọc, Xong: không được bấm. Khi lấy tên phải loại chữ của các nút này.
+- Emoji trong tin là `<img alt="☕️">`, không phải chữ. So nội dung phải đọc cả `alt`.
+- Tin của khách có ảnh đại diện (`img[alt="<tên khách>"]`) bên cạnh, tin của Page thì không. Ngoài ra chỉ khác nhau ở class.
+- Ảnh và chữ gửi cùng lượt nằm ở hai tin riêng, nên phải xác nhận từng phần.
+- Mẫu chưa có tin lỗi, nên chưa biết Facebook báo gửi lỗi như thế nào.
+- Danh sách chỉ dựng các dòng gần vùng nhìn thấy (trong mẫu: 13 trên 25 dòng), nên phải đọc trong lúc cuộn và nhớ theo ID.
+- Dòng không có liên kết chứa ID. Hai thẻ `a[href="#"]` trong dòng là nút **"Chuyển đến thư mục Xong"** và **"Đánh dấu là theo dõi"**, không được bấm.
+- Không dùng tên class (`x1ypdohk`…) vì chúng do Facebook tự sinh và dễ đổi.
+- `selected_item_id` trên URL **trùng** `data-maiba-contact-id` của dòng khách đó (người dùng kiểm tra trên trang thật, 2027-01-01). Quét danh sách là có ID để mở bằng URL.
+- Không thấy dòng có ID đang mở **không** có nghĩa là sai khách: dòng đó có thể chưa được dựng vì chưa cuộn tới. Khi mở bằng URL, xác minh bằng ID trên URL và tên ở đầu hội thoại, không dựa vào danh sách.
+- Chưa biết ID này có trùng PSID của API không. S0-04 kiểm tra.
+- Nếu không trùng PSID: quét danh sách để lấy ID, rồi ghép với khách API khi **cả tên và giờ tin cuối** khớp duy nhất một người. Không chắc thì không ghép.
+
+## 8. Quy tắc nghiệp vụ
 
 **Khách hàng**
 
-- Chế độ API: lưu khi có hội thoại và PSID hợp lệ. Chế độ Inbox: lưu khi đọc được ID hội thoại.
-- Không gộp hai khách vì trùng tên hoặc số điện thoại.
-- Quét lại không tạo trùng, không ghi đè dữ liệu đã có hoặc đã sửa tay.
-- Danh sách được lưu lại. Lần quét sau chỉ thêm khách mới; khách đã quét thì không xử lý lại (chế độ API vẫn cập nhật `lastInboundAt` khi hội thoại có tin mới).
-- "Đã quét" không có nghĩa là "đã gửi": mỗi chiến dịch nhắm toàn bộ danh sách đã lưu, cả cũ lẫn mới, trừ người đã nhận đúng nội dung đó.
-- Số điện thoại chỉ trích từ tin của khách, không lấy tin của shop.
+- Khoá: `pageId + psid`. Khách chỉ quét từ Inbox thì dùng `pageId + threadId`.
+- Quét lại chỉ thêm khách mới và cập nhật thông tin thay đổi; không ghi đè dữ liệu sửa tay, không xoá khách cũ.
+- Không gộp khách vì trùng tên hoặc số điện thoại.
+- `lastInboundAt` là tin cuối do **khách** gửi, không tính tin của shop.
 - Không lưu nội dung hội thoại.
 
 **Gửi tin**
 
-- Không tự gửi sau khi quét. Xác nhận trước mỗi đợt: template, số lượng tối đa, thời gian nghỉ.
-- Chế độ API: chỉ khách có `lastInboundAt` (tin cuối do **khách** gửi) trong 24 giờ, kiểm tra ngay trước khi gửi từng người; quá hạn là `RESTRICTED`. Không dùng message tag để gửi quảng cáo.
-- Không gửi cho khách `doNotContact`.
-- Mỗi khách nhận mỗi chiến dịch tối đa một lần, tính chung cả hai chế độ. Chạy tiếp chiến dịch cũ chỉ gửi người chưa nhận (gồm khách mới quét); chiến dịch mới cũng không gửi lại nội dung khách đã nhận.
-- **Không gửi lại cùng nội dung:** mỗi lần gửi ghi vào sổ đã gửi theo khách và mã băm nội dung template (đã chuẩn hoá khoảng trắng). Trước khi gửi, có mã băm này thì `SKIPPED`, bất kể chiến dịch, phiên hay chế độ. Sửa nội dung template thì tính là nội dung mới.
-- Sổ đã gửi không bị xoá bởi Kết thúc, Reset, xoá lịch sử hay xoá khách. Khôi phục backup (Gộp hoặc Thay thế) chỉ cộng thêm vào sổ.
-- `SENT`, `SENDING`, `UNKNOWN` đều tính là đã gửi. `FAILED` chắc chắn chưa gửi thì được thử lại.
-- Không ghi được sổ (hết dung lượng) thì không gửi.
-- Giới hạn của bảo đảm: chỉ trong một máy, với cùng một bản ghi khách. Không biết tin nhân viên gửi tay; gỡ extension là mất sổ nếu chưa export; khách có 2 bản ghi ở 2 chế độ chưa ghép được thì không nhận ra.
-- Ghi `SENDING` trước khi gửi. Không xác định được kết quả thì `UNKNOWN`, không tự gửi lại.
-- Gửi tuần tự. Dừng cả đợt khi Meta trả cảnh báo hoặc lỗi chính sách.
-- Biến thiếu dữ liệu: cảnh báo trước khi gửi; đang chạy thì `SKIPPED`.
+- Không tự gửi sau khi quét. Mỗi chiến dịch phải xem trước và xác nhận.
+- Người nhận: mọi khách đã chọn, không lọc 24 giờ. Giao diện vẫn hiện số khách quá 24 giờ để người dùng biết rủi ro.
+- Inbox không cho nhập tin thì `RESTRICTED`, sang khách kế. 5 khách liên tiếp như vậy thì tạm dừng, vì có thể giao diện đã đổi hoặc Page bị hạn chế.
+- Sai hội thoại thì không gửi, chuyển sang hàng đợi dự phòng; vẫn không tìm đúng người thì `SKIPPED`.
+- Thiếu ảnh hoặc ảnh chưa tải xong thì **không gửi phần chữ**.
+- Mỗi khách nhận mỗi chiến dịch tối đa một lần; không gửi lại cùng nội dung ở chiến dịch khác.
+- Mã băm nội dung tính cả chữ, link và ảnh. Template chỉ có chữ phải cho ra mã như hiện tại để sổ cũ còn hiệu lực.
+- Ghi sổ **trước** khi bấm gửi. Không ghi được thì không gửi. `SENT`, `SENDING`, `UNKNOWN` đều tính là đã gửi.
+- Kết thúc, Reset, xoá lịch sử, xoá khách, nhập sao lưu đều không làm mất sổ đã gửi.
+- Gặp cảnh báo của Meta thì dừng cả chiến dịch và chờ `cooldownMin`. Không tự chạy tiếp.
+- Gửi tuần tự, mỗi lúc một chiến dịch, trong một tab.
 
-Trạng thái gửi: `PENDING`, `SENDING`, `SENT`, `FAILED`, `SKIPPED`, `RESTRICTED`, `UNKNOWN`.
+Trạng thái gửi: `PENDING`, `OPENING`, `SENDING`, `SENT`, `FAILED`, `SKIPPED`, `RESTRICTED`, `UNKNOWN`.
+Trạng thái chiến dịch: `DRAFT`, `RUNNING`, `PAUSED`, `DONE`, `ENDED`.
 
 **Bảo mật**
 
 - Không nhúng App Secret. Không ghi token hay dữ liệu khách ra log.
-- Token nằm trong `chrome.storage.session`, không có trong backup.
-- Không dùng `chrome.storage.local.clear()`.
-- Không commit `.env`, `data/`, `customers.csv`, file export.
+- Token nằm trong `chrome.storage.session`, không có trong file sao lưu.
+- Không commit `.env`, `data/`, file export.
 
-## 8. Dữ liệu
+## 9. Dữ liệu
 
-Hai key dữ liệu trong `chrome.storage.local` (`settings`, `customers`), export thành `settings.export.json` và `customers.export.json`. Tiến độ quét nằm ở key `scanState`. Lịch sử liên hệ lưu ở key `history:<khách>` để mỗi tin không phải ghi lại cả danh sách. Cần quyền `unlimitedStorage`.
+Lưu trong `chrome.storage.local` (quyền `unlimitedStorage`), xuất ra JSON. Không dùng `chrome.storage.local.clear()`.
+
+| Key | Nội dung |
+|---|---|
+| `settings` | Cấu hình, template (không gồm dữ liệu ảnh) |
+| `image:<id>` | Dữ liệu một ảnh. Để riêng để không phải đọc ảnh mỗi lần đọc cấu hình |
+| `customers`, `history:<khách>` | Khách và lịch sử liên hệ |
+| `campaigns` | Chiến dịch: tên, Page, bản chụp template, người nhận, số đếm |
+| `sendSessions` | Các phiên đã kết thúc, gồm cả phiên chỉ quét |
+| `sendState` | Hàng đợi và khách đang xử lý |
+| `sentLedger`, `sendGuard` | Sổ đã gửi; giới hạn ngày và cooldown |
+| `scanState`, `scanSynced` | Tiến độ quét; mốc để quét bổ sung |
 
 ```json
 {
-  "settings": {
-    "version": 1,
-    "mode": "API",
-    "facebook": { "appId": "", "pageId": "", "pageName": "" },
-    "send": { "delaySec": 30, "batchLimit": 50, "sessionBreakMin": 15, "dailyLimit": 100, "cooldownMin": 30, "autoSubmit": true },
-    "inbox": { "maxEmptyScrolls": 3, "scrollWaitSec": 5, "selectors": {} },
-    "templates": [
-      { "id": "t1", "name": "Khuyến mãi", "content": "Chào {{customerName}}, ...", "enabled": true }
-    ]
+  "template": {
+    "id": "t1", "name": "Khuyến mãi", "description": "", "content": "Chào {{customerName}}, ...",
+    "links": ["https://example.com"], "linkPosition": "END",
+    "images": [
+      { "id": "img1", "name": "promotion.jpg" },
+      { "id": "img2", "url": "https://example.com/a.jpg" }
+    ],
+    "enabled": true, "createdAt": 0, "updatedAt": 0
   },
-  "customers": {
-    "version": 1,
-    "sentLedger": { "<pageId>:<psid hoặc threadId>": ["<hash nội dung>"] },
-    "data": [
-      {
-        "pageId": "", "psid": "", "threadId": "", "conversationId": "", "conversationLink": "",
-        "name": "", "phone": "", "address": "", "note": "",
-        "lastInboundAt": null, "conversationUpdatedAt": "",
-        "doNotContact": false, "contactHistory": [], "scannedAt": 0, "updatedAt": 0
-      }
-    ]
+  "customerThem": { "avatarUrl": "", "tags": ["VIP"], "threadId": "", "urlStatus": "pending" },
+  "campaign": {
+    "id": "c1", "name": "Khuyến mãi tháng 1", "pageId": "123", "status": "DRAFT",
+    "template": {}, "recipientKeys": ["123:456"],
+    "counts": { "sent": 0, "failed": 0, "skipped": 0, "restricted": 0, "unknown": 0 },
+    "createdAt": 0, "startedAt": 0, "endedAt": 0
   }
 }
 ```
 
-Mỗi phần tử `contactHistory`: `{ campaignId, channel: "API" | "INBOX", status, at, error }`.
-Trạng thái "đã liên hệ" suy ra từ `contactHistory`, không lưu riêng.
+`threadId` là ID Inbox. `urlStatus`: `pending`, `valid`, `invalid`, `mismatch`.
+Cấu hình nâng lên `version: 2`; bản 1 được chuyển tự động, file sao lưu bản 1 vẫn nhập được.
+File sao lưu mới là `version: 3`, một file cho mọi dữ liệu, không có token; chi tiết ở [Sprint 5](sprint-5.md).
 
-## 9. Tiêu chí nghiệm thu MVP
+## 10. Rủi ro
 
-- [ ] Cài được extension; đổi được chế độ và cấu hình trong tab Cài đặt, giữ nguyên sau khi mở lại Chrome.
-- [ ] Chế độ API: đăng nhập, chọn Page, quét, gửi trong 24 giờ.
-- [ ] Chế độ Inbox: cuộn tải thêm, quét, gửi lần lượt theo template, nghỉ đúng cấu hình.
-- [ ] Quét lại không trùng; dừng rồi chạy tiếp không gửi trùng; không gửi khách Do Not Contact.
-- [ ] Tìm, lọc, sửa, xoá khách; xem lịch sử.
-- [ ] Export/Import JSON.
-- [ ] Bắt đầu, Dừng/Tiếp tục, Kết thúc, Reset hoạt động đúng; chạy lại không khách nào nhận cùng nội dung lần hai.
+| Mức | Nội dung | Xử lý |
+|---|---|---|
+| **Nghiêm trọng** | Gửi quảng cáo cho khách quá 24 giờ và tự động hoá Inbox có thể vi phạm chính sách Meta: Page và tài khoản quản trị có thể bị **hạn chế hoặc khoá** | Đã chọn chấp nhận. Người chạy chịu trách nhiệm; dừng ngay khi Meta cảnh báo |
+| **Blocker** | ID từ API có thể không khớp URL Inbox | Sprint 0; không khớp thì quét Inbox lấy ID rồi vẫn mở bằng URL (ID trong danh sách đã xác nhận trùng URL) |
+| Trung bình | Một số khách cũ có thể không nhận được tin | Người dùng đã gửi tay được cho khách im lặng hơn 30 ngày (S0-06). Khách nào lỗi thì ghi `FAILED` hoặc `UNKNOWN` |
+| Cao | Inbox có thể không nhận ảnh đính bằng script | Sprint 0 thử trước |
+| **Nghiêm trọng** | Tốc độ 500 khách/giờ dễ bị Meta coi là spam | `maxPerHour` chỉnh được, tăng dần số lượng, giới hạn ngày, dừng ngay khi có cảnh báo; không làm phần né phát hiện |
+| Cao | Không đạt tốc độ mong muốn, nhất là tin có ảnh | S0-11 đo trước khi làm Sprint 4 |
+| Cao | Nhầm khách trùng tên | Phải khớp cả ID và tên |
+| Cao | Khách chặn hoặc báo cáo Page | Không liên hệ, nội dung có cách từ chối, giới hạn mỗi ngày |
+| Cao | Token đăng nhập ngắn hạn | Chỉ ảnh hưởng đồng bộ, không ảnh hưởng gửi |
+| Trung bình | Facebook đổi giao diện | Chọn lại phần tử trong Cài đặt; dừng khi không nhận ra |
+| Trung bình | Ảnh làm đầy bộ nhớ hoặc file sao lưu lớn | Nén, giới hạn số ảnh, hiện dung lượng |
 
-## 10. Cần chốt
+Autoinbox nói cách của họ "không vi phạm chính sách", nhưng đó là quảng cáo của bên bán, chưa được kiểm chứng.
 
-1. Ai chịu trách nhiệm Page và ký xác nhận rủi ro khoá Page?
-2. Mỗi đợt khuyến mãi gửi cho bao nhiêu khách, trong bao lâu? (Các giới hạn ở mục 4 là giá trị tạm.)
-3. Dùng extension trên mấy máy? Dữ liệu không tự đồng bộ, hai máy cùng gửi có thể gửi trùng.
+## 11. Tiêu chí nghiệm thu
+
+`[x]` là đã đạt với test tự động. Mục còn trống phải thử trên Facebook thật, xem [Sprint 6](sprint-6.md).
+
+- [ ] Panel bên trái, rộng 360px, thu gọn được, chạy trên Facebook và Business Inbox.
+- [ ] Kết nối Meta, chọn Page, đồng bộ nhiều lần không trùng khách.
+- [x] Tìm, lọc theo thời gian, số điện thoại, tag; chọn nhiều khách.
+- [x] Tạo template có chữ, link và nhiều ảnh; xem trước đúng; đóng mở Chrome không mất ảnh.
+- [ ] Mở đúng hội thoại của từng khách; sai khách thì không gửi.
+- [ ] Gửi được chữ kèm ảnh cho khách trong và ngoài 24 giờ nếu Inbox cho phép; không cho phép thì bỏ qua và ghi lý do.
+- [x] Nghỉ giữa khách, giữa phiên, khung giờ và giới hạn ngày chạy đúng.
+- [ ] Đạt 500 khách/giờ trên Page thật; đổi `maxPerHour` thì tốc độ đổi theo và không vượt mức đã đặt.
+- [ ] Tạm dừng, tải lại trang, đóng Chrome rồi chạy tiếp không ai nhận trùng.
+- [x] Lịch sử lọc và xuất được; xuất ở máy này, nhập ở máy khác đủ dữ liệu, gồm ảnh và sổ đã gửi.
+
+## 12. Cần bổ sung
+
+1. HTML của một tin gửi lỗi, nếu gặp.
+2. So ID Inbox với PSID từ API (S0-04).

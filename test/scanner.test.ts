@@ -12,10 +12,10 @@ let onDetail: (id: string) => Promise<unknown>;
 let details: string[];
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-const conversation = (id: string) => ({
+const conversation = (id: string, pageId: string) => ({
   id,
   updated_time: '2026-12-01T00:00:00+0000',
-  participants: { data: [{ id: '10' }, { id: `u${id}`, name: `KH ${id}` }] },
+  participants: { data: [{ id: pageId }, { id: `u${id}`, name: `KH ${id}` }] },
 });
 
 beforeEach(async () => {
@@ -29,12 +29,13 @@ beforeEach(async () => {
   vi.stubGlobal('fetch', async (input: string) => {
     const url = new URL(input);
     if (url.pathname.endsWith('/conversations')) {
+      const pageId = url.pathname.split('/').at(-2)!;
       const index = Number(url.searchParams.get('after') ?? 0);
       const next =
         index + 1 < pages.length
           ? `${url.origin}${url.pathname}?after=${index + 1}&access_token=LEAK`
           : undefined;
-      return json({ data: pages[index]!.map(conversation), paging: { next } });
+      return json({ data: pages[index]!.map((id) => conversation(id, pageId)), paging: { next } });
     }
     const id = url.pathname.split('/').pop()!;
     await onDetail(id);
@@ -140,4 +141,75 @@ test('worker khởi động lại chạy tiếp từ checkpoint đã lưu', asyn
   await scanner.kick();
   expect(details).toEqual(['3']);
   expect(await getScanState()).toMatchObject({ status: 'DONE', stats: { total: 3, added: 3 } });
+});
+
+test('quét bổ sung dừng ở trang không đổi; quét toàn bộ thì đi hết', async () => {
+  pages = [['1'], ['2'], ['3']];
+  await scan();
+  pages = [['4'], ['1'], ['2'], ['3']];
+  expect(await scan()).toMatchObject({ status: 'DONE', stats: { total: 2, added: 1 } });
+  await scanner.start(true);
+  await scanner.kick();
+  expect((await getScanState()).stats).toMatchObject({ total: 4, unchanged: 4 });
+});
+
+test('lần quét bị huỷ không lập mốc; khách API không trả về nữa vẫn được giữ', async () => {
+  pages = [['1'], ['2'], ['3']];
+  onDetail = async (id) => id === '2' && (await scanner.cancel());
+  await scan();
+  onDetail = async () => {};
+  expect((await scan()).stats).toMatchObject({ total: 3 });
+
+  pages = [['3']];
+  await scan();
+  expect(await getCustomers()).toHaveLength(3);
+});
+
+test('khách không có tên vẫn được lưu; giới hạn truy vấn thì tạm dừng', async () => {
+  const noName = { id: '1', updated_time: '2026-12-01T00:00:00+0000' };
+  const plain = globalThis.fetch;
+  vi.stubGlobal('fetch', async (input: string) =>
+    new URL(input).pathname.endsWith('/conversations')
+      ? json({ data: [{ ...noName, participants: { data: [{ id: 'u1' }] } }] })
+      : plain(input),
+  );
+  await scan();
+  expect(await getCustomers()).toMatchObject([{ psid: 'u1', name: '' }]);
+
+  vi.stubGlobal('fetch', async () => json({ error: { code: 32, message: 'limit' } }, 400));
+  expect(await scan()).toMatchObject({ status: 'PAUSED', stats: { failed: 0 } });
+});
+
+test('tự quét khi mở trình duyệt: mặc định tắt, đăng nhập ngầm một lần, hỏng thì báo', async () => {
+  const login = chromeStub.launchWebAuthFlow;
+  await chrome.storage.session.remove('auth');
+  await scanner.autoSync();
+  expect(login).not.toHaveBeenCalled();
+
+  const settings = { facebook: { appId: '5', pageId: '10' }, customers: { autoSync: true } };
+  await writeStorage({ settings });
+  login.mockRejectedValue(new Error('User interaction required'));
+  await scanner.autoSync();
+  expect(login).toHaveBeenCalledOnce();
+  expect(login).toHaveBeenCalledWith(expect.objectContaining({ interactive: false }));
+  expect(await getScanState()).toMatchObject({ status: 'IDLE', message: /đăng nhập/ });
+
+  await chrome.storage.session.set({ auth: { userToken: 'U', pageToken: 'P' } });
+  await scanner.autoSync();
+  await scanner.kick();
+  expect(await getScanState()).toMatchObject({ status: 'DONE', message: '' });
+  expect(login).toHaveBeenCalledOnce();
+});
+
+test('nhiều Page: mỗi Page có mốc đồng bộ và khách riêng', async () => {
+  await scan();
+  await writeStorage({ settings: { facebook: { pageId: '20' } } });
+  await scan();
+  expect(await chrome.storage.local.get('scanSynced')).toEqual({
+    scanSynced: { 10: expect.any(Number), 20: expect.any(Number) },
+  });
+  const byPage = (id: string) => (c: { pageId: string }) => c.pageId === id;
+  const saved = await getCustomers();
+  expect(saved.filter(byPage('10'))).toHaveLength(2);
+  expect(saved.filter(byPage('20'))).toHaveLength(2);
 });

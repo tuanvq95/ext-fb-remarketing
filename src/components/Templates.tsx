@@ -1,108 +1,95 @@
-import { useState } from 'react';
 import type { Status } from '../App';
-import { validateTemplate, VARIABLES } from '../services/templateService';
-import type { Template } from '../types';
+import type { Template, TemplateInput } from '../types';
+import { Icon } from './Icon';
 import { request } from './request';
 
 interface Props {
   templates: Template[];
+  onEdit: (template: TemplateInput) => void;
   notify: (status: Status) => void;
 }
 
-type Draft = Omit<Template, 'id'> & { id?: string };
+export const BLANK_TEMPLATE: TemplateInput = {
+  name: '',
+  description: '',
+  content: '',
+  links: [],
+  linkPosition: 'END',
+  images: [],
+  enabled: true,
+};
 
-export function Templates({ templates, notify }: Props) {
-  const [draft, setDraft] = useState<Draft | null>(null);
+const summary = ({ description, content, images, links }: Template) => {
+  const text = description || content.replace(/\s+/g, ' ').trim().slice(0, 50);
+  return `${text || '(không có nội dung)'} · ${images.length} ảnh · ${links.length} link`;
+};
 
+export function Templates({ templates, onEdit, notify }: Props) {
   const run = async (work: Promise<unknown>, done: string) => {
     try {
       await work;
       notify({ text: done, error: false });
-      return true;
     } catch (error) {
       notify({ text: error instanceof Error ? error.message : String(error), error: true });
-      return false;
     }
   };
 
-  const invalid = draft ? validateTemplate(draft.name, draft.content) : '';
-
   return (
     <section className="card">
-      <h2>Template</h2>
-      {templates.map((t) => (
-        <div key={t.id} className="choice">
-          <input
-            type="checkbox"
-            title="Bật/tắt"
-            checked={t.enabled}
-            onChange={(e) =>
-              void run(request('template.save', { ...t, enabled: e.target.checked }), 'Đã cập nhật')
-            }
-          />
-          <span className="grow">{t.name}</span>
-          <button className="link" onClick={() => setDraft(t)}>
-            Sửa
-          </button>
-          <button
-            className="link"
-            onClick={() =>
-              setDraft({ name: `${t.name} (bản sao)`, content: t.content, enabled: t.enabled })
-            }
-          >
-            Nhân bản
-          </button>
-          <button
-            className="link"
-            onClick={() => {
-              if (confirm(`Xoá template "${t.name}"?`)) {
-                void run(request('template.delete', t.id), 'Đã xoá template');
-              }
-            }}
-          >
-            Xoá
-          </button>
-        </div>
-      ))}
-      {!draft && (
-        <button className="btn" onClick={() => setDraft({ name: '', content: '', enabled: true })}>
-          Thêm template
+      <div className="card-head">
+        <h2>Template tin nhắn</h2>
+        <button className="btn small" onClick={() => onEdit(BLANK_TEMPLATE)}>
+          <Icon name="plus" /> Thêm
         </button>
+      </div>
+      {!templates.length && (
+        <div className="empty">Chưa có template. Bấm &quot;Thêm&quot; để tạo.</div>
       )}
-      {draft && (
-        <>
-          <label className="field">
-            <span>Tên</span>
+      <div className="tpl-list">
+        {templates.map((t) => (
+          <div key={t.id} className={t.enabled ? 'tpl-item' : 'tpl-item off'}>
+            <div className="tpl-main">
+              <div className="tpl-name">{t.name}</div>
+              <div className="tpl-meta">{summary(t)}</div>
+            </div>
             <input
-              value={draft.name}
-              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+              type="checkbox"
+              title="Bật/tắt template"
+              checked={t.enabled}
+              onChange={(e) =>
+                void run(
+                  request('template.save', { template: { ...t, enabled: e.target.checked } }),
+                  e.target.checked ? 'Đã bật template' : 'Đã tắt template',
+                )
+              }
             />
-          </label>
-          <label className="field">
-            <span>Nội dung (biến: {VARIABLES.map((v) => `{{${v}}}`).join(' ')})</span>
-            <textarea
-              rows={6}
-              value={draft.content}
-              onChange={(e) => setDraft({ ...draft, content: e.target.value })}
-            />
-          </label>
-          {invalid && <p className="hint">{invalid}</p>}
-          <div className="row">
+            <button className="icon-btn" title="Sửa" onClick={() => onEdit(t)}>
+              <Icon name="edit" size={15} />
+            </button>
             <button
-              className="btn primary"
-              disabled={Boolean(invalid)}
-              onClick={async () => {
-                if (await run(request('template.save', draft), 'Đã lưu template')) setDraft(null);
+              className="icon-btn"
+              title="Nhân bản"
+              // Ảnh không bao giờ bị sửa tại chỗ nên bản sao dùng chung được.
+              onClick={() =>
+                onEdit({ ...t, id: undefined, name: `${t.name.slice(0, 70)} (bản sao)` })
+              }
+            >
+              <Icon name="copy" size={15} />
+            </button>
+            <button
+              className="icon-btn"
+              title="Xoá"
+              onClick={() => {
+                if (confirm(`Xoá template "${t.name}"?`)) {
+                  void run(request('template.delete', t.id), 'Đã xoá template');
+                }
               }}
             >
-              Lưu template
-            </button>
-            <button className="btn" onClick={() => setDraft(null)}>
-              Đóng
+              <Icon name="trash" size={15} />
             </button>
           </div>
-        </>
-      )}
+        ))}
+      </div>
     </section>
   );
 }

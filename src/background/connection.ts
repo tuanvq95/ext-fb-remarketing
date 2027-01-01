@@ -57,13 +57,14 @@ async function requireUserToken(): Promise<string> {
   return userToken;
 }
 
-export async function login(): Promise<ConnectionStatus> {
+/** interactive = false: chỉ thử đăng nhập ngầm, không mở cửa sổ. */
+export async function login(interactive = true): Promise<ConnectionStatus> {
   const { facebook } = await getSettings();
   if (!/^\d+$/.test(facebook.appId)) throw new Error('Nhập App ID (dãy số) trước khi đăng nhập');
   const state = crypto.randomUUID();
   const redirect = await chrome.identity.launchWebAuthFlow({
     url: buildAuthUrl(facebook.appId, chrome.identity.getRedirectURL(), state),
-    interactive: true,
+    interactive,
   });
   if (!redirect) throw new Error('Đã huỷ đăng nhập');
   const { token, expiresAt } = parseRedirect(redirect, state);

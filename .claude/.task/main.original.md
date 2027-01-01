@@ -1,658 +1,1054 @@
-import pypandoc
+# FACEBOOK REMARKETING EXTENSION
 
-md = r"""# PLAN: FACEBOOK FANPAGE CUSTOMER MANAGER EXTENSION
+## Detailed Development Plan
 
-## 1. Mục tiêu dự án
-
-Xây dựng Chrome Extension để quản lý khách hàng đã từng nhắn tin cho Facebook Fanpage.
-
-### Chức năng chính
-
-1. Kết nối Facebook Fanpage thông qua Meta API.
-2. Quét danh sách hội thoại mà Meta API cho phép truy cập.
-3. Lấy danh sách người đã từng nhắn tin cho Fanpage.
-4. Thu thập thông tin khách hàng: PSID, tên, số điện thoại, địa chỉ và thời gian tương tác gần nhất nếu có.
-5. Lưu và quản lý khách hàng trên máy người dùng.
-6. Tìm kiếm, lọc, xem và chỉnh sửa thông tin khách hàng.
-7. Tạo và quản lý mẫu tin nhắn.
-8. Chọn khách hàng, xem trước nội dung và gửi tin qua Messenger Platform API.
-9. Theo dõi lịch sử gửi tin.
-10. Sao lưu và phục hồi dữ liệu JSON.
-
-### Không thuộc phạm vi
-
-- Không xác định khách đã mua hàng hay chưa.
-- Không phân tích bằng chứng mua hàng.
-- Không quản lý đơn hàng, thanh toán hoặc giao hàng.
-- Không cần khách có số điện thoại hoặc địa chỉ mới được lưu.
-- Không dùng database, IndexedDB hoặc Dexie.
-- Không xây dựng backend riêng trong MVP.
-
-**Điều kiện lưu khách:** có hội thoại với Fanpage và có PSID hợp lệ. Số điện thoại, địa chỉ và tên là thông tin bổ sung, có thể để trống.
+**Version:** 1.0  
+**Platform:** Chrome Extension (Manifest V3)  
+**Language:** JavaScript  
+**Storage:** Local JSON  
+**Data Source:** Meta Graph API  
+**Message Delivery:** Browser Automation – Meta Business Inbox  
+**Backend:** Không yêu cầu backend riêng
 
 ---
 
-## 2. Công nghệ và kiến trúc
+# 1. MỤC TIÊU DỰ ÁN
 
-| Thành phần | Công nghệ |
-|---|---|
-| Chrome Extension | Manifest V3 |
-| Frontend | React + TypeScript |
-| Build | Vite |
-| Giao diện | Chrome Side Panel |
-| Facebook integration | Meta Graph API / Messenger Platform |
-| Background | Chrome Extension Service Worker |
-| Local storage | `chrome.storage.local` |
-| Data format | JSON |
-| Backend | Không sử dụng trong MVP |
-| Database | Không sử dụng |
+Xây dựng Chrome Extension hỗ trợ quản lý khách hàng Facebook Page và tự động hóa quy trình gửi tin nhắn theo chiến dịch.
 
-### Sơ đồ kiến trúc
+Extension có các chức năng chính:
+
+1. Kết nối Meta App để lấy danh sách khách hàng từ các Facebook Page được cấp quyền.
+2. Quét toàn bộ danh sách khách hàng mà API cho phép truy cập.
+3. Lưu dữ liệu khách hàng vào local JSON.
+4. Khi quét lần tiếp theo, chỉ bổ sung khách hàng mới, bỏ qua khách hàng đã tồn tại.
+5. Tổng hợp và hiển thị danh sách khách hàng để tìm kiếm, lọc và lựa chọn người nhận.
+6. Tạo mẫu tin nhắn gồm hình ảnh và nội dung.
+7. Tạo đường dẫn mở hội thoại tương ứng trên Meta Business Inbox.
+8. Tự động thực hiện gửi tin nhắn lần lượt qua giao diện trình duyệt.
+9. Thiết lập thời gian nghỉ giữa các khách hàng và giữa các phiên gửi.
+10. Lưu lịch sử gửi và thống kê kết quả.
+
+## 1.1. Phạm vi
+
+- Quản lý nhiều Facebook Page.
+- Quản lý khách hàng theo từng Page.
+- Không sử dụng Messenger Send API.
+- Không gửi trực tiếp bằng Graph API.
+- Không sử dụng dịch vụ lưu trữ bên ngoài.
+- Không yêu cầu người nhận đăng ký tài khoản.
+- Không tự động gửi nếu người nhận không đủ điều kiện nhắn tin theo chính sách Messenger.
+- Không sử dụng URL để vượt qua giới hạn quyền nhắn tin.
+
+---
+
+# 2. KIẾN TRÚC TỔNG THỂ
+
+## 2.1. Sơ đồ kiến trúc
 
 ```text
-+--------------------------------------+
-|          Chrome Side Panel           |
-|              React UI                |
-| Dashboard / Customers / Templates    |
-| Send Messages / Settings             |
-+-------------------+------------------+
-                    |
-                    v
-+--------------------------------------+
-|       Chrome Extension Runtime       |
-|                                      |
-| Scanner | Extractor | Sender         |
-| Service Worker | Message Router      |
-+---------------+----------------------+
-                |
-        +-------+-------+
-        |               |
-        v               v
-+---------------+  +-------------------+
-|    Meta API   |  | chrome.storage    |
-| Page / Inbox  |  | Settings          |
-| Send Message  |  | Customers         |
-+---------------+  +-------------------+
+                 CHROME EXTENSION
+                         |
+          +--------------+--------------+
+          |                             |
+    META APP MODULE               CAMPAIGN MODULE
+          |                             |
+    Meta Graph API              Customer Selection
+          |                             |
+    Fetch Conversations          Template Manager
+          |                             |
+    Fetch Customer Data          Campaign Runner
+          |                             |
+    Normalize Data                     |
+          |                             |
+          +--------------+--------------+
+                         |
+                  LOCAL JSON STORAGE
+                         |
+          +--------------+--------------+
+          |              |              |
+       Pages          Customers       Templates
+          |              |              |
+          +--------------+--------------+
+                         |
+                  INBOX URL BUILDER
+                         |
+                META BUSINESS INBOX
+                         |
+                BROWSER AUTOMATION
+                         |
+                MESSAGE COMPOSER
+                         |
+                  SEND MESSAGE
+                         |
+                  SEND HISTORY
 ```
 
-### Nguyên tắc kiến trúc
+## 2.2. Nguyên tắc hoạt động
 
-- Chỉ sử dụng API chính thức của Meta; không đọc DOM Facebook và không gọi private endpoint.
-- Giao diện trao đổi với Service Worker qua message passing.
-- Service Worker điều phối scanner và sender; không giả định worker luôn chạy liên tục.
-- Lưu checkpoint để có thể tiếp tục công việc sau khi Service Worker bị dừng.
-- Gửi tin tuần tự, có xác nhận của người dùng.
-- Không nhúng Meta App Secret trong mã extension.
-- Token không được đưa vào file backup mặc định hoặc log.
+- Meta Graph API chỉ sử dụng để thu thập dữ liệu được cấp quyền.
+- Không sử dụng API để gửi Messenger.
+- Conversation ID được lưu riêng, không nhầm lẫn với PSID.
+- URL Inbox được tạo từ Page ID và Conversation ID đã xác minh.
+- Việc gửi tin được thực hiện thông qua giao diện Meta Business Inbox.
+- Mọi dữ liệu được lưu cục bộ.
 
 ---
 
-## 3. Phạm vi chức năng chi tiết
+# 3. MODULE 1 – META APP INTEGRATION
 
-### 3.1. Facebook Integration
+## 3.1. Mục tiêu
 
-- Đăng nhập Facebook theo OAuth flow được Meta hỗ trợ.
-- Lấy danh sách Fanpage mà tài khoản có quyền quản lý.
-- Cho phép chọn Fanpage.
-- Lấy và kiểm tra Page Access Token.
-- Kiểm tra quyền truy cập API cần thiết.
-- Hiển thị trạng thái kết nối.
-- Cho phép kết nối lại khi token hết hạn hoặc bị thu hồi.
+Kết nối Meta App để lấy dữ liệu khách hàng và danh sách hội thoại.
 
-Các quyền cần xác minh theo endpoint và loại ứng dụng Meta đang sử dụng. Không mặc định rằng chỉ cần một bộ permission cố định cho mọi trường hợp. Cần kiểm tra quyền đọc hội thoại, quản lý webhook nếu sử dụng và quyền gửi tin; đồng thời kiểm tra Page task của người dùng.
+## 3.2. Chức năng
 
-### 3.2. Conversation Scanner
+- Kết nối Meta App.
+- Đăng nhập và cấp quyền.
+- Lấy danh sách Facebook Page.
+- Lấy Page Access Token theo quyền được cấp.
+- Lấy danh sách hội thoại.
+- Lấy thông tin người tham gia hội thoại.
+- Lấy thông tin khách hàng mà API cho phép truy cập.
+- Phân trang để lấy đầy đủ dữ liệu.
+- Xử lý lỗi API và giới hạn truy vấn.
 
-- Lấy danh sách hội thoại từ Page Conversations API.
-- Xử lý pagination cho danh sách hội thoại.
-- Lấy thông tin participant và PSID.
-- Đọc tin nhắn trong phạm vi API cho phép.
-- Thu thập tên và thời gian tương tác nếu API cung cấp.
-- Quét tuần tự theo từng hội thoại.
-- Hiển thị tổng số đã xử lý, thành công và lỗi.
-- Hỗ trợ Pause, Resume và Cancel.
-- Lưu checkpoint để tiếp tục sau khi worker bị dừng.
-- Hỗ trợ quét bổ sung để cập nhật hội thoại mới.
-- Không tạo khách hàng trùng khi quét lại.
+## 3.3. Quy trình lấy dữ liệu
 
-**Lưu ý:** Không cam kết quét được toàn bộ lịch sử hiển thị trong Facebook Inbox trước khi kiểm chứng giới hạn API, quyền truy cập và dữ liệu thực tế của Page.
+```text
+Start
+  |
+  v
+Connect Meta App
+  |
+  v
+Get Facebook Pages
+  |
+  v
+Select Page
+  |
+  v
+Get Conversations
+  |
+  v
+Check Pagination
+  |
+  +---- Has Next Page ----> Fetch Next Page
+  |
+  v
+Get Conversation Details
+  |
+  v
+Get Customer Information
+  |
+  v
+Normalize Customer Data
+  |
+  v
+Save Local JSON
+```
 
-### 3.3. Customer Data Extractor
+## 3.4. Dữ liệu cần thu thập
 
-Trích xuất thông tin khách từ dữ liệu API và nội dung tin nhắn có thể truy cập:
+| Field             | Mô tả                         |
+| ----------------- | ----------------------------- |
+| page_id           | ID Facebook Page              |
+| conversation_id   | ID hội thoại                  |
+| psid              | Page-scoped ID                |
+| customer_name     | Tên khách                     |
+| profile_picture   | Ảnh đại diện nếu API cung cấp |
+| last_interaction  | Thời gian tương tác cuối      |
+| conversation_type | Loại hội thoại                |
+| created_time      | Thời gian tạo hội thoại       |
+| updated_time      | Thời gian cập nhật            |
+| source            | Meta App                      |
+| collected_at      | Thời điểm thu thập            |
 
-| Trường | Nguồn/cách xử lý |
-|---|---|
-| PSID | Participant của hội thoại |
-| Tên | Profile/participant nếu API cung cấp |
-| Số điện thoại | Nhận diện bằng pattern, sau đó chuẩn hóa |
-| Địa chỉ | Nhận diện nội dung có khả năng là địa chỉ |
-| Conversation ID | Hội thoại tương ứng |
-| Last message time | Thời gian tin nhắn gần nhất nếu API cung cấp |
+Lưu ý: API chỉ trả về các trường dữ liệu và lịch sử hội thoại trong phạm vi quyền truy cập. Không giả định có thể lấy toàn bộ tin nhắn từ mọi khách trong quá khứ.
+
+---
+
+# 4. MODULE 2 – CUSTOMER DATA MANAGER
+
+## 4.1. Mục tiêu
+
+Quản lý danh sách khách hàng đã thu thập và tránh lấy trùng dữ liệu.
+
+## 4.2. Nguyên tắc đồng bộ
+
+Sử dụng khóa định danh:
+
+```text
+page_id + psid
+```
 
 Quy tắc:
 
-- Khách có PSID hợp lệ được lưu, kể cả khi thiếu tên, số điện thoại hoặc địa chỉ.
-- Thông tin trích xuất chỉ là gợi ý; cho phép người dùng chỉnh sửa và xác nhận.
-- Không tự suy đoán thông tin còn thiếu.
-- Không lưu toàn bộ nội dung hội thoại nếu không cần thiết.
-- Không phân tích khách đã mua hàng.
+- Khách đã tồn tại: bỏ qua việc tạo bản ghi mới.
+- Khách mới: thêm vào danh sách.
+- Khách đã tồn tại nhưng thông tin thay đổi: cập nhật các trường mới.
+- Không xóa khách hàng cũ khi API không còn trả về khách đó.
+- Không tạo trùng khách hàng giữa các lần quét.
 
-### 3.4. Customer Management
-
-- Hiển thị danh sách khách đã từng nhắn tin.
-- Tìm kiếm theo tên, PSID và số điện thoại.
-- Lọc khách có/chưa có số điện thoại.
-- Lọc khách có/chưa có địa chỉ.
-- Lọc khách đã/chưa được liên hệ.
-- Xem chi tiết khách.
-- Chỉnh sửa tên, số điện thoại, địa chỉ và ghi chú.
-- Đánh dấu số điện thoại/địa chỉ đã xác nhận.
-- Đánh dấu không liên hệ (Do Not Contact).
-- Xóa khách hàng.
-- Xem lịch sử gửi tin.
-
-Định danh chính: `pageId + psid`. Không tự động gộp hai PSID khác nhau chỉ vì có cùng số điện thoại.
-
-### 3.5. Template Management
-
-- Tạo, sửa và xóa mẫu tin nhắn.
-- Bật/tắt mẫu tin.
-- Xem trước nội dung.
-- Hỗ trợ các biến:
-  - `{{customerName}}`
-  - `{{phone}}`
-  - `{{address}}`
-
-Ví dụ:
+## 4.3. Quy trình đồng bộ
 
 ```text
-Chào {{customerName}},
-
-Shop muốn gửi anh/chị một số thông tin mới.
-Anh/chị có quan tâm không ạ?
-
-Cảm ơn anh/chị!
+Start Sync
+    |
+    v
+Fetch Meta Data
+    |
+    v
+Normalize Data
+    |
+    v
+Compare Local Customers
+    |
+    +---- Customer Exists
+    |          |
+    |          v
+    |      Update Fields
+    |
+    +---- New Customer
+               |
+               v
+          Insert Customer
+               |
+               v
+          Save JSON
+               |
+               v
+           Sync Done
 ```
 
-Nếu biến không có dữ liệu, giao diện phải cảnh báo hoặc yêu cầu người dùng xử lý trước khi gửi.
+## 4.4. Trạng thái dữ liệu
 
-### 3.6. Message Sender
+| Status      | Ý nghĩa                                                |
+| ----------- | ------------------------------------------------------ |
+| new         | Khách vừa được thu thập                                |
+| existing    | Khách đã tồn tại                                       |
+| updated     | Thông tin vừa cập nhật                                 |
+| inactive    | Không có tương tác mới trong khoảng thời gian cấu hình |
+| unavailable | Không còn truy cập được dữ liệu tương ứng              |
 
-Luồng gửi tin:
+## 4.5. Đồng bộ tăng dần
 
-1. Người dùng chọn một hoặc nhiều khách.
-2. Chọn mẫu tin nhắn.
-3. Extension render nội dung theo từng khách.
-4. Hiển thị nội dung xem trước.
-5. Kiểm tra điều kiện gửi theo chính sách Meta.
-6. Người dùng xác nhận.
-7. Extension gửi tuần tự từng người nhận.
-8. Lưu kết quả vào lịch sử liên hệ.
+Lưu các thông tin:
 
-Trạng thái gửi:
+- `last_sync_at`
+- `last_cursor`
+- `last_collected_conversation_id`
+- `last_successful_sync_at`
 
-- `PENDING`
-- `SENDING`
-- `SENT`
-- `FAILED`
-- `SKIPPED`
-- `RESTRICTED`
-- `UNKNOWN`
+Ưu tiên sử dụng cơ chế phân trang và mốc cập nhật nếu API hỗ trợ.
 
-Quy tắc an toàn:
-
-- Không tự gửi ngay sau khi quét.
-- Không gửi cho khách đã bật `doNotContact`.
-- Không mặc định khách từng nhắn tin là có thể nhận tin marketing bất kỳ lúc nào.
-- Kiểm tra cửa sổ nhắn tin và các trường hợp ngoại lệ được Meta cho phép.
-- Nếu request timeout và chưa rõ Meta đã nhận tin hay chưa, đánh dấu `UNKNOWN` và đối soát trước khi retry để tránh gửi trùng.
-- Không dùng message tag hoặc cơ chế ngoại lệ sai mục đích để gửi quảng cáo.
-
-### 3.7. Dashboard
-
-Hiển thị:
-
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Total Customers | Tổng khách đã lưu |
-| Has Phone | Khách có số điện thoại |
-| Has Address | Khách có địa chỉ |
-| Missing Information | Khách thiếu một hoặc nhiều thông tin |
-| Contacted | Khách đã được gửi tin thành công |
-| Not Contacted | Khách chưa được gửi tin thành công |
-
-Ngoài ra hiển thị:
-
-- Trạng thái kết nối Fanpage.
-- Trạng thái scanner.
-- Tiến độ quét.
-- Số hội thoại đã xử lý.
-- Số lỗi khi quét.
-- Tiến độ gửi tin.
+Không chỉ dựa vào `updated_time` để bỏ qua dữ liệu: cần có cơ chế kiểm tra lại các trang dữ liệu nhằm tránh bỏ sót hội thoại cũ nhưng mới được cập nhật.
 
 ---
 
-## 4. Thiết kế lưu trữ
+# 5. MODULE 3 – CUSTOMER LIST
 
-Chỉ quản lý **hai nhóm dữ liệu logic**: Settings và Customers.
+## 5.1. Mục tiêu
 
-### 4.1. Settings
+Hiển thị danh sách khách hàng để người dùng lựa chọn người nhận chiến dịch.
 
-Lưu cấu hình Page, cấu hình scanner, bộ lọc, template và checkpoint cần thiết.
+## 5.2. Giao diện
+
+Các cột:
+
+| Cột              | Nội dung            |
+| ---------------- | ------------------- |
+| Checkbox         | Chọn khách          |
+| Avatar           | Ảnh đại diện        |
+| Customer Name    | Tên khách           |
+| Page             | Facebook Page       |
+| PSID             | ID khách            |
+| Conversation ID  | ID hội thoại        |
+| Last Interaction | Thời gian tương tác |
+| Inbox URL        | Đường dẫn hội thoại |
+| Send Status      | Trạng thái gửi      |
+
+## 5.3. Chức năng tìm kiếm và lọc
+
+- Tìm theo tên.
+- Tìm theo PSID.
+- Lọc theo Facebook Page.
+- Lọc theo ngày tương tác cuối.
+- Lọc theo trạng thái khách hàng.
+- Lọc theo trạng thái có Conversation ID.
+- Lọc theo trạng thái đủ điều kiện gửi.
+- Chọn từng khách hàng.
+- Chọn tất cả.
+- Bỏ chọn tất cả.
+
+## 5.4. Chức năng chọn người nhận
+
+- Cho phép chọn nhiều khách.
+- Hiển thị tổng số khách đã chọn.
+- Hiển thị số khách có Inbox URL hợp lệ.
+- Hiển thị số khách chưa xác minh được Conversation ID.
+- Hiển thị số khách không đủ điều kiện gửi.
+- Chỉ đưa các khách đủ điều kiện vào hàng đợi chiến dịch.
+
+Không mặc định tất cả khách từng nhắn Page đều đủ điều kiện nhận quảng cáo.
+
+---
+
+# 6. MODULE 4 – INBOX URL BUILDER
+
+## 6.1. Mục tiêu
+
+Tạo đường dẫn mở đúng hội thoại khách hàng trong Meta Business Inbox.
+
+## 6.2. Định dạng URL
+
+```text
+https://business.facebook.com/latest/inbox/all/
+?asset_id={PAGE_ID}
+&selected_item_id={CONVERSATION_ID}
+&thread_type=FB_MESSAGE
+```
+
+## 6.3. Dữ liệu đầu vào
+
+- Page ID.
+- Conversation ID.
+- Thread Type.
+
+Không sử dụng PSID thay thế trực tiếp cho Conversation ID.
+
+## 6.4. Quy trình tạo URL
+
+```text
+Customer Data
+     |
+     v
+Check Page ID
+     |
+     v
+Check Conversation ID
+     |
+     v
+Validate Mapping
+     |
+     v
+Build Inbox URL
+     |
+     v
+Open Meta Business Inbox
+     |
+     v
+Verify Correct Conversation
+     |
+     v
+Save Verified URL
+```
+
+## 6.5. Kiểm tra URL
+
+Mỗi URL phải có trạng thái:
+
+| Status      | Ý nghĩa                           |
+| ----------- | --------------------------------- |
+| pending     | Chưa kiểm tra                     |
+| valid       | Đã mở đúng hội thoại              |
+| invalid     | Không mở được                     |
+| mismatch    | Mở nhầm hội thoại                 |
+| unavailable | Hội thoại không còn truy cập được |
+
+## 6.6. Cơ chế ánh xạ PSID sang Conversation ID
+
+Đây là một chức năng riêng cần triển khai và kiểm thử.
+
+- Ưu tiên Conversation ID lấy trực tiếp từ Meta API.
+- Nếu có PSID nhưng chưa có Conversation ID, không tự suy diễn ID.
+- Chỉ thực hiện ánh xạ bằng dữ liệu hội thoại có thể truy cập và xác minh.
+- Không dùng URL deep-link như một cách tìm kiếm hoặc mở quyền truy cập hội thoại mới.
+- Lưu kết quả ánh xạ để tránh phải xác minh lại.
+
+---
+
+# 7. MODULE 5 – MESSAGE TEMPLATE MANAGER
+
+## 7.1. Mục tiêu
+
+Cho phép tạo và quản lý nhiều mẫu tin nhắn.
+
+## 7.2. Thành phần Template
+
+Mỗi Template gồm:
+
+- Tên mẫu.
+- Nội dung tin nhắn.
+- Hình ảnh đính kèm.
+- Nội dung mô tả hình ảnh.
+- Page áp dụng.
+- Ngày tạo.
+- Ngày cập nhật.
+- Trạng thái hoạt động.
+
+## 7.3. Hỗ trợ nội dung
+
+### Text
+
+- Nhập nội dung nhiều dòng.
+- Emoji.
+- Xuống dòng.
+- Link.
+- Biến nội dung động nếu được hỗ trợ.
+
+### Image
+
+- Chọn ảnh từ máy tính.
+- Hỗ trợ JPG, JPEG, PNG, WEBP.
+- Xem trước ảnh.
+- Xóa ảnh.
+- Thay đổi ảnh.
+- Lưu đường dẫn file local.
+
+### Ví dụ Template
+
+```text
+Tên: Khuyến mãi tháng 1
+
+Ảnh:
+promotion-january.jpg
+
+Nội dung:
+
+Chào bạn!
+
+Shop đang có chương trình khuyến mãi
+đặc biệt trong tháng này.
+
+Cảm ơn bạn đã quan tâm đến shop!
+```
+
+## 7.4. Quản lý Template
+
+- Tạo mới.
+- Chỉnh sửa.
+- Sao chép.
+- Xóa.
+- Xem trước.
+- Chọn Template cho chiến dịch.
+
+Lưu ý: Việc đính kèm ảnh và nội dung phải được thực hiện thông qua giao diện gửi tin được hỗ trợ; không giả định mọi định dạng ảnh đều được Messenger chấp nhận.
+
+---
+
+# 8. MODULE 6 – CAMPAIGN MANAGER
+
+## 8.1. Mục tiêu
+
+Tạo chiến dịch gửi tin nhắn đến danh sách khách hàng đã lựa chọn.
+
+## 8.2. Thông tin Campaign
+
+| Field              | Mô tả                     |
+| ------------------ | ------------------------- |
+| campaign_id        | ID chiến dịch             |
+| campaign_name      | Tên chiến dịch            |
+| page_id            | Facebook Page             |
+| template_id        | Template sử dụng          |
+| recipient_ids      | Danh sách khách nhận      |
+| delay_per_customer | Thời gian nghỉ giữa khách |
+| session_size       | Số khách mỗi phiên        |
+| delay_per_session  | Thời gian nghỉ giữa phiên |
+| status             | Trạng thái                |
+| created_at         | Ngày tạo                  |
+
+## 8.3. Quy trình tạo Campaign
+
+```text
+Create Campaign
+      |
+      v
+Select Facebook Page
+      |
+      v
+Select Customers
+      |
+      v
+Select Message Template
+      |
+      v
+Configure Sending Settings
+      |
+      v
+Preview Message
+      |
+      v
+Validate Recipients
+      |
+      v
+Confirm Campaign
+      |
+      v
+Create Sending Queue
+```
+
+## 8.4. Điều kiện trước khi chạy
+
+- Có ít nhất một khách hàng được chọn.
+- Có Template hợp lệ.
+- Có Page hợp lệ.
+- Có Conversation ID đã xác minh.
+- Có Inbox URL hợp lệ.
+- Có điều kiện gửi tin phù hợp.
+- Người dùng xác nhận bắt đầu chiến dịch.
+
+---
+
+# 9. MODULE 7 – CAMPAIGN RUNNER
+
+## 9.1. Mục tiêu
+
+Thực hiện chiến dịch lần lượt qua giao diện Meta Business Inbox.
+
+## 9.2. Nguyên tắc
+
+- Không gửi đồng thời nhiều hội thoại.
+- Mỗi khách chỉ được xử lý một lần trong một chiến dịch.
+- Không tự động gửi lại khi không xác định được kết quả.
+- Không bỏ qua lỗi xác minh người nhận.
+- Có thể Pause và Resume chiến dịch.
+
+## 9.3. Quy trình chạy
+
+```text
+Start Campaign
+      |
+      v
+Load Sending Queue
+      |
+      v
+Get Next Customer
+      |
+      v
+Validate Recipient
+      |
+      v
+Open Inbox URL
+      |
+      v
+Verify Conversation
+      |
+      v
+Check Sending Eligibility
+      |
+      v
+Compose Message
+      |
+      v
+Attach Image (If Available)
+      |
+      v
+User/Automation Send
+      |
+      v
+Verify Result
+      |
+      v
+Save Send History
+      |
+      v
+Wait Configured Interval
+      |
+      v
+Next Customer
+```
+
+## 9.4. Cơ chế thời gian nghỉ
+
+Cấu hình độc lập:
+
+- Thời gian nghỉ giữa các khách hàng.
+- Số khách tối đa trong một phiên.
+- Thời gian nghỉ giữa các phiên.
+
+Ví dụ cấu hình:
 
 ```json
 {
-  "version": 1,
-  "facebook": {
-    "pageId": "",
-    "pageName": ""
-  },
-  "scanner": {
-    "scanDelayMs": 1000,
-    "autoResume": true,
-    "checkpoint": null
-  },
-  "templates": [
-    {
-      "id": "template_001",
-      "name": "Chăm sóc khách hàng",
-      "content": "Chào {{customerName}}, shop xin chào anh/chị!",
-      "enabled": true
+  "delay": {
+    "between_customers": {
+      "enabled": true,
+      "seconds": 30
+    },
+    "session": {
+      "enabled": true,
+      "customer_limit": 20,
+      "break_seconds": 300
     }
-  ],
-  "preferences": {
-    "theme": "light",
-    "language": "vi"
   }
 }
 ```
 
-### 4.2. Customers
+Các khoảng nghỉ là thiết lập vận hành, không phải cách vượt giới hạn gửi tin hoặc chống spam.
+
+## 9.5. Điều khiển chiến dịch
+
+- Start.
+- Pause.
+- Resume.
+- Stop.
+- Skip Customer.
+- Retry Failed (chỉ khi xác định chắc chắn chưa gửi).
+- View Progress.
+
+## 9.6. Xử lý lỗi
+
+| Lỗi                                | Xử lý                                   |
+| ---------------------------------- | --------------------------------------- |
+| Không mở được URL                  | Đánh dấu failed                         |
+| Sai hội thoại                      | Dừng xử lý khách                        |
+| Không tìm thấy ô nhập tin          | Tạm dừng và báo lỗi                     |
+| Không đính kèm được ảnh            | Báo lỗi, không tự bỏ qua nội dung       |
+| Không xác định được trạng thái gửi | Đánh dấu unknown, không gửi lại tự động |
+| Mất kết nối                        | Pause Campaign                          |
+| Hết quyền truy cập                 | Dừng chiến dịch                         |
+| Khách không đủ điều kiện           | Skip và ghi lý do                       |
+
+---
+
+# 10. MODULE 8 – SENDING HISTORY
+
+## 10.1. Mục tiêu
+
+Theo dõi kết quả gửi tin nhắn.
+
+## 10.2. Dữ liệu lưu
+
+| Field         | Mô tả         |
+| ------------- | ------------- |
+| history_id    | ID lịch sử    |
+| campaign_id   | Chiến dịch    |
+| customer_id   | Khách hàng    |
+| template_id   | Template      |
+| page_id       | Page          |
+| status        | Trạng thái    |
+| sent_at       | Thời gian gửi |
+| error_message | Nội dung lỗi  |
+
+## 10.3. Trạng thái
+
+- pending
+- processing
+- success
+- failed
+- skipped
+- unknown
+
+## 10.4. Thống kê
+
+- Tổng khách trong chiến dịch.
+- Đã xử lý.
+- Gửi thành công.
+- Gửi thất bại.
+- Bỏ qua.
+- Chưa xử lý.
+
+---
+
+# 11. MODULE 9 – SETTINGS
+
+## 11.1. General Settings
+
+- Ngôn ngữ giao diện.
+- Thư mục dữ liệu.
+- Tự động lưu.
+- Xác nhận trước khi xóa.
+- Sao lưu dữ liệu.
+
+## 11.2. Meta Settings
+
+- App ID.
+- Quyền truy cập.
+- Trạng thái kết nối.
+- Danh sách Page.
+- Page đang sử dụng.
+
+Token phải được bảo vệ và không được xuất ra file backup thông thường.
+
+## 11.3. Customer Sync Settings
+
+- Tự động đồng bộ.
+- Đồng bộ thủ công.
+- Chỉ lấy dữ liệu mới.
+- Cập nhật thông tin khách cũ.
+- Lưu mốc đồng bộ.
+- Xử lý dữ liệu trùng.
+
+## 11.4. Campaign Settings
+
+- Thời gian nghỉ giữa khách.
+- Số khách mỗi phiên.
+- Thời gian nghỉ giữa phiên.
+- Xác nhận trước khi chạy.
+- Tự động dừng khi gặp lỗi.
+- Tự động lưu tiến trình.
+
+Không thiết lập tốc độ nhằm né giới hạn hoặc hệ thống chống spam của Meta.
+
+## 11.5. Browser Settings
+
+- Meta Business Inbox URL.
+- Tab xử lý.
+- Thời gian chờ tải hội thoại.
+- Thời gian chờ giao diện.
+- Kiểm tra đăng nhập.
+- Kiểm tra Page đang hoạt động.
+
+---
+
+# 12. LOCAL JSON STORAGE
+
+## 12.1. Nguyên tắc
+
+Không sử dụng SQLite, MySQL hoặc database bên ngoài.
+
+Dữ liệu được lưu dưới dạng JSON trong Chrome Extension storage hoặc thư mục dữ liệu local được người dùng lựa chọn.
+
+## 12.2. Cấu trúc dữ liệu
+
+```text
+data/
+├── settings.json
+├── pages.json
+├── customers.json
+├── templates.json
+├── campaigns.json
+└── send-history.json
+```
+
+## 12.3. Customer Schema
 
 ```json
 {
-  "version": 1,
-  "data": [
-    {
-      "id": "customer_001",
-      "pageId": "page_001",
-      "psid": "123456789",
-      "conversationId": "conversation_001",
-      "name": "Nguyen Van A",
-      "phone": "0901234567",
-      "address": "123 Nguyen Trai, Q5, HCM",
-      "phoneVerified": false,
-      "addressVerified": false,
-      "lastMessageAt": 1798700000000,
-      "scannedAt": 1798700000000,
-      "contactStatus": "NOT_CONTACTED",
-      "doNotContact": false,
-      "contactHistory": [],
-      "note": "",
-      "updatedAt": 1798700000000
-    }
-  ]
+  "customer_id": "page_123_psid_456",
+  "page_id": "123",
+  "psid": "456",
+  "conversation_id": "789",
+  "name": "Customer A",
+  "last_interaction": "2026-12-31T10:00:00Z",
+  "inbox_url": "https://business.facebook.com/...",
+  "url_status": "valid",
+  "collected_at": "2026-12-31T10:00:00Z",
+  "updated_at": "2026-12-31T10:00:00Z"
 }
 ```
 
-### 4.3. Storage implementation
+## 12.4. Template Schema
 
-- Sử dụng `chrome.storage.local`.
-- Hai key dữ liệu nghiệp vụ: `settings` và `customers`.
-- Không dùng IndexedDB, Dexie hoặc database.
-- Export thành `settings.json` và `customers.json`.
-- Import phải kiểm tra JSON syntax, schema và version.
-- Có xác nhận trước khi ghi đè dữ liệu.
-- Không export access token mặc định.
-- Không sử dụng `chrome.storage.local.clear()` vì có thể xóa cả dữ liệu khác của extension.
-- Theo dõi dung lượng và xử lý quota errors.
-- Nếu danh sách khách lớn, có thể chia dữ liệu nội bộ thành các chunk/key nhỏ nhưng vẫn giữ hai nhóm dữ liệu logic và hai file backup.
-
-**Phân biệt:** `chrome.storage.local` không tự tạo hai file JSON trong thư mục Windows. Hai file JSON là định dạng Export/Import; dữ liệu hoạt động được lưu trong Chrome Extension Storage.
-
----
-
-## 5. Cấu trúc project
-
-Giữ cấu trúc gọn, chỉ tách file theo trách nhiệm chính.
-
-```text
-facebook-customer-extension/
-├── public/
-│   └── manifest.json
-├── src/
-│   ├── background/
-│   │   └── serviceWorker.ts
-│   ├── api/
-│   │   └── metaApi.ts
-│   ├── storage/
-│   │   └── storage.ts
-│   ├── services/
-│   │   ├── scanner.ts
-│   │   ├── analyzer.ts
-│   │   ├── customerService.ts
-│   │   ├── templateService.ts
-│   │   └── sender.ts
-│   ├── components/
-│   │   ├── Dashboard.tsx
-│   │   ├── Customers.tsx
-│   │   ├── Templates.tsx
-│   │   ├── SendMessages.tsx
-│   │   └── Settings.tsx
-│   ├── types/
-│   │   └── index.ts
-│   ├── App.tsx
-│   └── main.tsx
-├── package.json
-├── tsconfig.json
-└── vite.config.ts
+```json
+{
+  "template_id": "template_001",
+  "name": "January Promotion",
+  "message": "Chào bạn! Shop có chương trình ưu đãi...",
+  "image_path": "images/promotion.jpg",
+  "created_at": "2027-01-01T00:00:00Z"
+}
 ```
 
-| Module | Trách nhiệm |
-|---|---|
-| `metaApi.ts` | OAuth/API Page, Conversations, Messages |
-| `storage.ts` | Settings, Customers, Export/Import |
-| `scanner.ts` | Quét hội thoại, pagination, checkpoint |
-| `analyzer.ts` | Trích xuất tên, điện thoại, địa chỉ |
-| `customerService.ts` | Upsert, tìm kiếm, lọc, cập nhật khách |
-| `templateService.ts` | CRUD template, render biến |
-| `sender.ts` | Eligibility, send queue, lịch sử gửi |
-| `serviceWorker.ts` | Điều phối tác vụ nền và phục hồi tiến trình |
+## 12.5. Campaign Schema
+
+```json
+{
+  "campaign_id": "campaign_001",
+  "name": "January Promotion",
+  "page_id": "123",
+  "template_id": "template_001",
+  "recipient_ids": ["page_123_psid_456", "page_123_psid_789"],
+  "status": "pending",
+  "progress": {
+    "total": 2,
+    "success": 0,
+    "failed": 0,
+    "pending": 2
+  }
+}
+```
+
+## 12.6. Data Backup
+
+- Export toàn bộ JSON.
+- Import dữ liệu đã backup.
+- Kiểm tra cấu trúc trước khi import.
+- Không ghi đè dữ liệu hiện tại nếu chưa xác nhận.
+- Có phiên bản schema để hỗ trợ nâng cấp.
 
 ---
 
-## 6. Backlog triển khai
+# 13. PROJECT STRUCTURE
 
-Tổng cộng **10 Epic, 47 Task**.
-
-### EPIC 01 – Project Foundation
-
-| ID | Task | Priority |
-|---|---|---|
-| EXT-001 | Khởi tạo React + TypeScript + Vite | High |
-| EXT-002 | Cấu hình Manifest V3 | High |
-| EXT-003 | Cấu hình Chrome Side Panel | High |
-| EXT-004 | Xây dựng layout và navigation | High |
-| EXT-005 | Cấu hình ESLint, Prettier, TypeScript | Medium |
-
-**Acceptance Criteria**
-- Build project thành công.
-- Load được extension trong Chrome Developer Mode.
-- Mở được Side Panel.
-- Navigation hoạt động.
-- Không có lỗi runtime cơ bản.
-
-### EPIC 02 – Meta Integration
-
-| ID | Task | Priority |
-|---|---|---|
-| EXT-006 | Tạo và cấu hình Meta App | High |
-| EXT-007 | Implement Facebook OAuth | High |
-| EXT-008 | Lấy danh sách Fanpage | High |
-| EXT-009 | Lấy và quản lý Page Access Token | High |
-| EXT-010 | Implement Meta API Client | High |
-| EXT-011 | Kiểm tra token và quyền API | High |
-| EXT-012 | Xử lý API errors và rate limits | High |
-
-**Acceptance Criteria**
-- Đăng nhập được theo OAuth flow hợp lệ.
-- Lấy đúng danh sách Page được cấp quyền.
-- Chọn Page và kiểm tra kết nối được.
-- Hiển thị rõ lỗi thiếu quyền/token không hợp lệ.
-- Không nhúng App Secret trong extension.
-- Token không xuất hiện trong log hoặc file backup.
-
-### EPIC 03 – Conversation Scanner
-
-| ID | Task | Priority |
-|---|---|---|
-| EXT-013 | Lấy danh sách hội thoại | High |
-| EXT-014 | Implement pagination | High |
-| EXT-015 | Lấy participant và tin nhắn | High |
-| EXT-016 | Chuẩn hóa dữ liệu hội thoại | High |
-| EXT-017 | Implement Scan Queue | High |
-| EXT-018 | Hiển thị Scan Progress | Medium |
-| EXT-019 | Implement Pause/Resume/Cancel | High |
-| EXT-020 | Implement Incremental Scan | Medium |
-
-**Acceptance Criteria**
-- Lấy được danh sách hội thoại trong phạm vi API cấp quyền.
-- Xử lý pagination.
-- Lưu được khách có PSID hợp lệ.
-- Có thể tạm dừng, tiếp tục và hủy.
-- Không tạo khách trùng khi quét lại.
-- Hiển thị số lượng thành công/thất bại.
-- Khôi phục được tiến trình sau khi Service Worker bị dừng.
-
-### EPIC 04 – Customer Data Extractor
-
-| ID | Task | Priority |
-|---|---|---|
-| EXT-021 | Trích xuất thông tin khách hàng | High |
-| EXT-022 | Phone Extractor | High |
-| EXT-023 | Phone Normalizer | Medium |
-| EXT-024 | Address Extractor | High |
-| EXT-025 | Customer Data Validation | High |
-| EXT-026 | Customer Upsert theo Page ID + PSID | High |
-| EXT-027 | Duplicate Detection | High |
-
-**Acceptance Criteria**
-- Lưu khách chỉ cần có PSID hợp lệ.
-- Trích xuất số điện thoại và địa chỉ khi có dữ liệu.
-- Không tự tạo dữ liệu khi không tìm thấy.
-- Cho phép người dùng xác nhận/chỉnh sửa thông tin.
-- Không gộp hai PSID khác nhau chỉ vì trùng số điện thoại.
-
-### EPIC 05 – Customer Management
-
-| ID | Task | Priority |
-|---|---|---|
-| EXT-028 | Customer Repository | High |
-| EXT-029 | Customer List UI | High |
-| EXT-030 | Search & Filter | High |
-| EXT-031 | Customer Detail | Medium |
-| EXT-032 | Edit & Verify Customer | High |
-
-**Acceptance Criteria**
-- Hiển thị toàn bộ khách đã lưu.
-- Tìm kiếm theo tên, PSID và số điện thoại.
-- Lọc theo tình trạng có/thiếu thông tin.
-- Chỉnh sửa và lưu thông tin.
-- Đánh dấu Do Not Contact.
-- Xem lịch sử liên hệ.
-
-### EPIC 06 – Template Management
-
-| ID | Task | Priority |
-|---|---|---|
-| EXT-033 | Template CRUD Service | High |
-| EXT-034 | Template Management UI | High |
-| EXT-035 | Template Variable Renderer | High |
-
-**Acceptance Criteria**
-- Thêm, sửa, xóa và bật/tắt template.
-- Render đúng biến khách hàng.
-- Có màn hình xem trước.
-- Cảnh báo biến thiếu dữ liệu.
-
-### EPIC 07 – Message Sender
-
-| ID | Task | Priority |
-|---|---|---|
-| EXT-036 | Campaign/Recipient Selection | High |
-| EXT-037 | Recipient Validator | High |
-| EXT-038 | Messaging Eligibility Checker | High |
-| EXT-039 | Sequential Send Queue | High |
-| EXT-040 | Implement Meta Send API | High |
-| EXT-041 | Retry & Duplicate Protection | High |
-| EXT-042 | Contact History | Medium |
-
-**Acceptance Criteria**
-- Chọn được một hoặc nhiều khách.
-- Xem trước nội dung trước khi gửi.
-- Bắt buộc người dùng xác nhận.
-- Kiểm tra điều kiện gửi theo chính sách Meta.
-- Gửi tuần tự, có kiểm soát tốc độ.
-- Lưu trạng thái từng người nhận.
-- Không tự retry khi kết quả request chưa xác định.
-- Không gửi cho khách Do Not Contact.
-
-### EPIC 08 – Dashboard
-
-| ID | Task | Priority |
-|---|---|---|
-| EXT-043 | Dashboard Statistics | Medium |
-| EXT-044 | Scanner & Sender Monitoring | Medium |
-
-**Acceptance Criteria**
-- Hiển thị tổng khách.
-- Hiển thị khách có số điện thoại/địa chỉ.
-- Hiển thị khách thiếu thông tin.
-- Hiển thị trạng thái scanner.
-- Hiển thị tiến độ và kết quả gửi tin.
-
-### EPIC 09 – JSON Storage & Backup
-
-| ID | Task | Priority |
-|---|---|---|
-| EXT-045 | Implement Settings & Customers Storage | High |
-| EXT-046 | Implement JSON Export/Import | High |
-
-**Acceptance Criteria**
-- Chỉ có hai nhóm dữ liệu nghiệp vụ Settings và Customers.
-- Dữ liệu còn sau khi đóng/mở Chrome.
-- Export được `settings.json` và `customers.json`.
-- Import có schema validation và version check.
-- Có xác nhận trước khi ghi đè.
-- Không export token mặc định.
-- Xử lý lỗi quota và lỗi ghi dữ liệu.
-
-### EPIC 10 – Testing & Release
-
-| ID | Task | Priority |
-|---|---|---|
-| EXT-047 | Integration Testing, Security Review & Release | High |
-
-Nội dung kiểm thử:
-- OAuth và permission Meta.
-- Lấy danh sách hội thoại và pagination.
-- Đọc participant/tin nhắn.
-- Scanner Pause/Resume.
-- Trích xuất số điện thoại và địa chỉ.
-- Chống trùng khách.
-- Storage, Import/Export và quota.
-- Điều kiện gửi tin.
-- Gửi tin, timeout và chống gửi trùng.
-- Kiểm tra bảo vệ token và dữ liệu khách.
-- Build production và cài đặt extension.
+```text
+facebook-remarketing-extension/
+│
+├── manifest.json
+│
+├── src/
+│   ├── background/
+│   │   └── service-worker.js
+│   │
+│   ├── popup/
+│   │   ├── popup.html
+│   │   ├── popup.js
+│   │   └── popup.css
+│   │
+│   ├── pages/
+│   │   ├── dashboard/
+│   │   ├── customers/
+│   │   ├── templates/
+│   │   ├── campaigns/
+│   │   ├── history/
+│   │   └── settings/
+│   │
+│   ├── content/
+│   │   ├── inbox-content.js
+│   │   ├── conversation-detector.js
+│   │   └── message-composer.js
+│   │
+│   ├── modules/
+│   │   ├── meta/
+│   │   │   ├── auth.js
+│   │   │   ├── page-service.js
+│   │   │   ├── conversation-service.js
+│   │   │   └── customer-service.js
+│   │   │
+│   │   ├── customers/
+│   │   │   ├── customer-manager.js
+│   │   │   ├── customer-sync.js
+│   │   │   └── customer-filter.js
+│   │   │
+│   │   ├── inbox/
+│   │   │   ├── url-builder.js
+│   │   │   ├── conversation-mapper.js
+│   │   │   └── url-validator.js
+│   │   │
+│   │   ├── templates/
+│   │   │   └── template-manager.js
+│   │   │
+│   │   ├── campaigns/
+│   │   │   ├── campaign-manager.js
+│   │   │   ├── campaign-runner.js
+│   │   │   ├── sending-queue.js
+│   │   │   └── eligibility-checker.js
+│   │   │
+│   │   └── history/
+│   │       └── history-manager.js
+│   │
+│   ├── storage/
+│   │   ├── json-storage.js
+│   │   ├── backup-manager.js
+│   │   └── migration.js
+│   │
+│   └── utils/
+│       ├── logger.js
+│       ├── validator.js
+│       └── date-utils.js
+│
+├── assets/
+│   ├── icons/
+│   └── images/
+│
+├── tests/
+│   ├── customer-sync.test.js
+│   ├── url-builder.test.js
+│   ├── campaign.test.js
+│   └── storage.test.js
+│
+└── README.md
+```
 
 ---
 
-## 7. Timeline dự kiến
+# 14. DEVELOPMENT BACKLOG
 
-Ước lượng cho một developer đã quen React và Chrome Extension; chưa tính thời gian chờ Meta xét duyệt quyền.
+## Phase 1 – Project Foundation
 
-| Giai đoạn | Nội dung | Ước lượng |
-|---|---|---:|
-| Phase 1 | Foundation | 1–2 ngày |
-| Phase 2 | Meta Integration | 3–4 ngày |
-| Phase 3 | Scanner | 3–4 ngày |
-| Phase 4 | Customer Data Extractor | 2–3 ngày |
-| Phase 5 | Customer Management | 2 ngày |
-| Phase 6 | Template Management | 1–2 ngày |
-| Phase 7 | Message Sender | 3–4 ngày |
-| Phase 8 | Dashboard | 1 ngày |
-| Phase 9 | Storage & Backup | 1 ngày |
-| Phase 10 | Testing & Release | 2–3 ngày |
-| **Tổng** | | **19–26 ngày công** |
+- [ ] Khởi tạo Chrome Extension Manifest V3.
+- [ ] Thiết lập cấu trúc project.
+- [ ] Tạo giao diện Popup.
+- [ ] Tạo trang Dashboard.
+- [ ] Xây dựng JSON Storage.
+- [ ] Xây dựng Backup/Restore.
+- [ ] Thiết lập Logger.
+
+## Phase 2 – Meta App Integration
+
+- [ ] Tích hợp Meta App.
+- [ ] Xử lý OAuth.
+- [ ] Lấy danh sách Page.
+- [ ] Lấy danh sách hội thoại.
+- [ ] Xử lý phân trang API.
+- [ ] Thu thập thông tin khách hàng.
+- [ ] Chuẩn hóa dữ liệu.
+- [ ] Kiểm thử dữ liệu thực tế.
+
+## Phase 3 – Customer Management
+
+- [ ] Xây dựng Customer Schema.
+- [ ] Xây dựng Customer Manager.
+- [ ] Đồng bộ dữ liệu lần đầu.
+- [ ] Đồng bộ tăng dần.
+- [ ] Chống trùng khách hàng.
+- [ ] Cập nhật khách hàng cũ.
+- [ ] Tìm kiếm khách hàng.
+- [ ] Lọc khách hàng.
+- [ ] Chọn nhiều khách hàng.
+- [ ] Kiểm thử đồng bộ nhiều lần.
+
+## Phase 4 – Inbox URL Builder
+
+- [ ] Xây dựng URL Builder.
+- [ ] Ánh xạ PSID và Conversation ID.
+- [ ] Lưu Conversation ID.
+- [ ] Tạo URL Inbox.
+- [ ] Mở URL trên tab mới.
+- [ ] Xác minh đúng hội thoại.
+- [ ] Xử lý URL không hợp lệ.
+- [ ] Kiểm thử nhiều Page.
+- [ ] Kiểm thử khách hàng cũ.
+
+**Phase này là cổng kiểm thử bắt buộc trước khi triển khai Campaign Runner.**
+
+## Phase 5 – Template Manager
+
+- [ ] Tạo giao diện Template.
+- [ ] Tạo Template mới.
+- [ ] Chỉnh sửa Template.
+- [ ] Xóa Template.
+- [ ] Upload ảnh.
+- [ ] Preview ảnh.
+- [ ] Nhập nội dung tin nhắn.
+- [ ] Lưu Template JSON.
+- [ ] Kiểm thử Template.
+
+## Phase 6 – Campaign Manager
+
+- [ ] Tạo Campaign.
+- [ ] Chọn Page.
+- [ ] Chọn khách hàng.
+- [ ] Chọn Template.
+- [ ] Preview nội dung.
+- [ ] Kiểm tra điều kiện gửi.
+- [ ] Xác nhận Campaign.
+- [ ] Tạo Sending Queue.
+- [ ] Lưu Campaign JSON.
+
+## Phase 7 – Browser Automation
+
+- [ ] Xây dựng Content Script.
+- [ ] Phát hiện trang Meta Business Inbox.
+- [ ] Điều hướng đến Inbox URL.
+- [ ] Xác minh hội thoại.
+- [ ] Nhận diện trạng thái cửa sổ hội thoại.
+- [ ] Nhận diện ô nhập tin nhắn.
+- [ ] Nhập nội dung.
+- [ ] Đính kèm hình ảnh.
+- [ ] Thực hiện thao tác gửi có kiểm soát.
+- [ ] Xác minh kết quả.
+- [ ] Xử lý lỗi giao diện.
+- [ ] Kiểm thử với một người nhận đã đồng ý nhận tin.
+
+## Phase 8 – Campaign Runner
+
+- [ ] Xây dựng Sending Queue.
+- [ ] Xử lý lần lượt từng khách.
+- [ ] Cấu hình thời gian nghỉ.
+- [ ] Cấu hình số khách mỗi phiên.
+- [ ] Cấu hình thời gian nghỉ giữa phiên.
+- [ ] Start/Pause/Resume/Stop.
+- [ ] Lưu tiến trình.
+- [ ] Khôi phục tiến trình.
+- [ ] Xử lý gửi không xác định kết quả.
+- [ ] Kiểm thử chiến dịch nhiều khách.
+
+## Phase 9 – History & Settings
+
+- [ ] Xây dựng Send History.
+- [ ] Thống kê chiến dịch.
+- [ ] Cấu hình Meta.
+- [ ] Cấu hình đồng bộ.
+- [ ] Cấu hình thời gian.
+- [ ] Cấu hình trình duyệt.
+- [ ] Backup/Restore.
+- [ ] Kiểm thử toàn bộ Settings.
+
+## Phase 10 – Final Testing
+
+- [ ] Kiểm thử dữ liệu lớn.
+- [ ] Kiểm thử nhiều Page.
+- [ ] Kiểm thử đồng bộ lặp lại.
+- [ ] Kiểm thử không tạo khách trùng.
+- [ ] Kiểm thử URL.
+- [ ] Kiểm thử Template có ảnh.
+- [ ] Kiểm thử Campaign.
+- [ ] Kiểm thử Pause/Resume.
+- [ ] Kiểm thử mất kết nối.
+- [ ] Kiểm thử khôi phục dữ liệu.
+- [ ] Kiểm thử quyền và điều kiện gửi.
+- [ ] Viết README hướng dẫn cài đặt.
 
 ---
 
-## 8. Rủi ro và hướng xử lý
+# 15. ACCEPTANCE CRITERIA
 
-| Rủi ro | Hướng xử lý |
-|---|---|
-| Meta không cấp quyền API | Kiểm tra quyền và App Review ngay trong POC |
-| API không trả toàn bộ lịch sử | Kiểm thử Page thực tế, công bố rõ phạm vi dữ liệu |
-| Token hết hạn/bị thu hồi | Kiểm tra token và yêu cầu kết nối lại |
-| Service Worker bị dừng | Lưu checkpoint và phục hồi |
-| API rate limit | Quét tuần tự, backoff và xử lý Retry-After nếu có |
-| Trích xuất sai số điện thoại | Cho phép sửa và xác nhận thủ công |
-| Địa chỉ không đầy đủ | Đánh dấu chưa xác minh |
-| Trùng khách | Dùng Page ID + PSID |
-| Gửi trùng do timeout | Đánh dấu UNKNOWN và đối soát |
-| Gửi ngoài chính sách Meta | Kiểm tra eligibility trước khi gửi |
-| Storage vượt quota | Theo dõi dung lượng, chia chunk, xử lý quota error |
-| Lộ thông tin khách hàng | Hạn chế quyền, không log dữ liệu nhạy cảm, hỗ trợ xóa dữ liệu |
+Dự án được xem là hoàn thành khi đáp ứng:
 
----
-
-## 9. Tiêu chí nghiệm thu MVP
-
-- [ ] Cài đặt được Chrome Extension.
-- [ ] Đăng nhập Facebook.
-- [ ] Kết nối và chọn được Fanpage.
-- [ ] Quét được hội thoại mà Meta API cho phép truy cập.
-- [ ] Lấy được PSID và thông tin khách API cung cấp.
-- [ ] Lưu tất cả khách có PSID hợp lệ, không yêu cầu đã mua hàng.
-- [ ] Trích xuất số điện thoại và địa chỉ nếu có.
-- [ ] Không tạo khách trùng khi quét lại.
-- [ ] Tìm kiếm và lọc khách hàng.
-- [ ] Chỉnh sửa thông tin khách.
-- [ ] Quản lý mẫu tin nhắn.
-- [ ] Chọn khách và gửi tin có xác nhận.
-- [ ] Kiểm tra điều kiện gửi theo chính sách Meta.
-- [ ] Lưu lịch sử gửi.
-- [ ] Export/Import hai file JSON.
-- [ ] Khôi phục được tiến trình quét.
+1. Có thể kết nối Meta App và lấy được dữ liệu Page được cấp quyền.
+2. Có thể lấy danh sách hội thoại theo phân trang.
+3. Có thể đồng bộ khách hàng vào JSON local.
+4. Chạy đồng bộ nhiều lần không tạo bản ghi trùng.
+5. Có thể cập nhật thông tin khách cũ.
+6. Có thể tìm kiếm và lựa chọn khách hàng.
+7. Có thể lấy và lưu Conversation ID khi dữ liệu API cung cấp.
+8. Có thể tạo Inbox URL từ Page ID và Conversation ID.
+9. Có thể xác minh URL mở đúng hội thoại.
+10. Có thể tạo Template gồm ảnh và nội dung.
+11. Có thể tạo Campaign từ danh sách khách đã chọn.
+12. Có thể thực hiện quy trình tự động hóa giao diện với người nhận đủ điều kiện.
+13. Có thể cấu hình khoảng nghỉ và số lượng khách mỗi phiên.
+14. Có thể Pause, Resume và Stop.
+15. Có thể lưu lịch sử gửi.
+16. Có thể Backup/Restore dữ liệu.
 
 ---
 
-## 10. Thứ tự triển khai
+# 16. CÁC RỦI RO VÀ ĐIỂM CẦN XÁC MINH
 
-### Phase 1 – POC Meta API
+| Rủi ro                          | Phương án                                   |
+| ------------------------------- | ------------------------------------------- |
+| API không trả về đầy đủ lịch sử | Xác định phạm vi dữ liệu được phép truy cập |
+| Không có Conversation ID        | Không tự suy diễn từ PSID                   |
+| URL thay đổi                    | Tách URL Builder thành module riêng         |
+| Meta thay đổi DOM               | Tách Content Script và cập nhật selector    |
+| Token hết hạn                   | Xử lý xác thực lại                          |
+| Không được phép gửi tin         | Skip và ghi lý do                           |
+| Gửi không rõ kết quả            | Đánh dấu unknown, không gửi trùng           |
+| Dữ liệu JSON bị lỗi             | Backup và kiểm tra schema                   |
+| Chrome đóng đột ngột            | Khôi phục tiến trình từ dữ liệu đã lưu      |
 
-- Tạo Meta App.
-- Kết nối Fanpage.
-- Lấy danh sách hội thoại.
-- Đọc participant và một số tin nhắn thực tế.
-- Kiểm tra phạm vi lịch sử có thể truy cập.
-- Xác nhận quyền gửi tin.
+**Lưu ý:** Việc tạo URL chỉ giúp điều hướng đến hội thoại mà tài khoản có quyền truy cập. Không tạo ra quyền gửi tin mới và không mở lại cửa sổ nhắn tin đã hết hạn.
 
-**Mục tiêu:** chứng minh Meta API đáp ứng được yêu cầu cốt lõi trước khi phát triển toàn bộ extension.
+---
 
-### Phase 2 – Customer Manager
+# 17. THỨ TỰ ƯU TIÊN TRIỂN KHAI
 
-- Hoàn thiện Scanner.
-- Trích xuất thông tin khách.
-- Lưu Settings và Customers.
-- Xây dựng danh sách, tìm kiếm, lọc và chỉnh sửa khách.
-- Hoàn thiện JSON Export/Import.
+Không nên triển khai tất cả module cùng lúc.
 
-**Mục tiêu:** quét và quản lý được danh sách người đã từng nhắn tin Fanpage.
+Thứ tự ưu tiên:
 
-### Phase 3 – Messaging
+1. Meta App Integration.
+2. Customer Sync.
+3. Customer List.
+4. Inbox URL Builder.
+5. Xác minh ánh xạ PSID → Conversation ID.
+6. Template Manager.
+7. Campaign Manager.
+8. Browser Automation.
+9. Campaign Runner.
+10. History & Settings.
 
-- Quản lý template.
-- Chọn người nhận.
-- Kiểm tra điều kiện gửi.
-- Gửi tuần tự.
-- Lưu lịch sử và xử lý lỗi.
-
-**Mục tiêu:** gửi tin chăm sóc khách hàng có kiểm soát.
-
-### Phase 4 – Testing & Release
-
-- Kiểm thử dữ liệu lớn.
-- Kiểm thử lỗi API và token.
-- Kiểm thử Service Worker restart.
-- Kiểm thử bảo mật và backup.
-- Build và đóng gói extension.
-
-**Kết luận:** MVP là công cụ quản lý danh sách người đã từng nhắn tin cho Fanpage. Điều kiện duy nhất để tạo bản ghi khách là có hội thoại và PSID hợp lệ. Số điện thoại, địa chỉ là thông tin bổ sung; không có bất kỳ bước xác định mua hàng nào.
-"""
-
-output_path = "/mnt/data/facebook-fanpage-customer-manager-plan.md"
-pypandoc.convert_text(md, "md", format="md", outputfile=output_path, extra_args=["--standalone"])
-print(f"Đã tạo file: {output_path}")
+**Mốc quan trọng nhất:** Hoàn thành Phase 4 trước khi phát triển chức năng gửi tin. Nếu không thể ánh xạ và mở đúng hội thoại từ dữ liệu đã thu thập thì cần điều chỉnh kiến trúc trước khi đầu tư vào Campaign Runner.

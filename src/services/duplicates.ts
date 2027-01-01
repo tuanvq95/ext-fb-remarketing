@@ -10,6 +10,16 @@ const linkParts = (link: string) => link.split(/[/?&=#]+/).filter(Boolean);
 export const linkHasThread = (link: string, threadId: string) =>
   Boolean(threadId) && linkParts(link).includes(threadId);
 
+/**
+ * Nội dung khách đã nhận theo sổ. Khách API ghép được ID Inbox thì tính cả phần ghi
+ * dưới khoá Inbox trước khi ghép.
+ */
+export function sentTo(c: Customer, ledger: Ledger): string[] {
+  const own = ledger[customerKey(c)] ?? [];
+  if (!c.psid || !c.threadId) return own;
+  return [...own, ...(ledger[customerKey({ ...c, psid: '' })] ?? [])];
+}
+
 type Index = Map<string, string[]>;
 
 function add(index: Index, key: string, hashes: string[]) {
@@ -27,8 +37,8 @@ export function createSentIndex(all: Customer[], ledger: Ledger) {
   const byLink: Index = new Map(); // bản ghi API, theo từng đoạn của liên kết
 
   for (const c of all) {
-    const hashes = ledger[customerKey(c)];
-    if (!hashes?.length) continue;
+    const hashes = sentTo(c, ledger);
+    if (!hashes.length) continue;
     add(byName[c.psid ? 0 : 1], nameKey(c), hashes);
     if (c.psid) {
       for (const part of linkParts(c.conversationLink)) add(byLink, `${c.pageId}\n${part}`, hashes);
@@ -36,7 +46,7 @@ export function createSentIndex(all: Customer[], ledger: Ledger) {
   }
 
   return (customer: Customer): string[] => {
-    const own = ledger[customerKey(customer)] ?? [];
+    const own = sentTo(customer, ledger);
     const otherName = byName[customer.psid ? 1 : 0].get(nameKey(customer)) ?? [];
     const linked = customer.psid
       ? linkParts(customer.conversationLink).flatMap(

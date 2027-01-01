@@ -1,20 +1,16 @@
-import type { Contact, Customer, Ledger } from '../types';
+import { normalizeCustomer } from '../services/customerService';
+import type { Contact, Customer } from '../types';
 import { asObject } from './raw';
 import { createLock } from './write';
 
 export const CUSTOMERS_KEY = 'customers';
 /** Lịch sử liên hệ lưu riêng từng khách: gửi một tin không phải ghi lại cả danh sách. */
 export const HISTORY_PREFIX = 'history:';
-const HISTORY_PER_CUSTOMER = 20;
+export const HISTORY_PER_CUSTOMER = 20;
 
 export interface CustomerData {
   version: 1;
   data: Customer[];
-}
-
-/** File export kèm sổ đã gửi để khôi phục không làm gửi trùng. */
-export interface CustomerFile extends CustomerData {
-  sentLedger: Ledger;
 }
 
 /** Mọi thao tác ghi danh sách khách phải đi qua khoá này (chỉ trong Service Worker). */
@@ -26,7 +22,7 @@ export const historyKey = (key: string) => `${HISTORY_PREFIX}${key}`;
 export async function getCustomers(): Promise<Customer[]> {
   const stored = await chrome.storage.local.get(CUSTOMERS_KEY);
   const data = asObject(stored[CUSTOMERS_KEY]).data;
-  return Array.isArray(data) ? (data as Customer[]) : [];
+  return Array.isArray(data) ? (data as Customer[]).map(normalizeCustomer) : [];
 }
 
 export async function getHistory(key: string): Promise<Contact[]> {
@@ -55,12 +51,6 @@ export async function contactItem(key: string, contact: Contact) {
 export const toStored = (data: Customer[]): CustomerData => ({
   version: 1,
   data: data.map((c) => ({ ...c, contactHistory: [] })),
-});
-
-export const toCustomerFile = (data: Customer[], sentLedger: Ledger): CustomerFile => ({
-  version: 1,
-  sentLedger,
-  data,
 });
 
 export async function removeHistory(keys?: string[]): Promise<void> {
