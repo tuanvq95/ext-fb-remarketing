@@ -1,8 +1,8 @@
 import type { Customer, Ledger } from '../types';
-import { customerKey } from './customerService';
+import { sentTo } from './duplicates';
 
 export function customerStats(customers: Customer[], ledger: Ledger) {
-  const contacted = customers.filter((c) => ledger[customerKey(c)]?.length).length;
+  const contacted = customers.filter((c) => sentTo(c, ledger).length).length;
   return {
     total: customers.length,
     phone: customers.filter((c) => c.phone).length,

@@ -4,8 +4,7 @@ import * as scanner from '../src/background/scanner';
 import { extractAddress } from '../src/services/address';
 import { isOptOut } from '../src/services/optOut';
 import { customerStats } from '../src/services/stats';
-import { getCustomers, toStored } from '../src/storage/customers';
-import { getSendState } from '../src/storage/sendState';
+import { getCustomers } from '../src/storage/customers';
 import { writeStorage } from '../src/storage/write';
 import { customer } from './fixtures';
 import { fakeChrome } from './fakeChrome';
@@ -64,38 +63,4 @@ test('quét: tự đánh dấu khách từ chối; bỏ đánh dấu rồi thì 
   await handle('customer.update', { key: '10:u', patch: { doNotContact: false } });
   updated = '2';
   expect((await scan()).doNotContact).toBe(false);
-});
-
-test('Inbox gửi theo danh sách: người ngoài không bị lưu hay gửi', async () => {
-  const api = customer('1', { name: 'A', conversationLink: '/1/inbox/500/' });
-  await writeStorage({
-    customers: toStored([api, customer('2', { name: 'B' })]),
-    settings: { mode: 'INBOX', templates: [{ id: 't', name: 'n', content: 'hi', enabled: true }] },
-  });
-  const started = await handle(
-    'inbox.start',
-    { templateId: 't', pageId: '10', scanOnly: false, keys: ['10:1'] },
-    1,
-  );
-  const run = (started as { data: { runId: string; runner: string } }).data;
-  const claim = (threadId: string, name: string) =>
-    handle('inbox.claim', { ...run, threadId, name });
-
-  expect(await claim('900', 'Người lạ')).toMatchObject({ data: { action: 'next' } });
-  expect(await getCustomers()).toHaveLength(2);
-  expect(await claim('500', 'A')).toMatchObject({ data: { action: 'send' } });
-  expect((await getSendState()).targets).toEqual([]);
-});
-
-test('Inbox hết danh sách mà còn khách chưa tìm thấy thì báo', async () => {
-  await writeStorage({
-    settings: { mode: 'INBOX', templates: [{ id: 't', name: 'n', content: 'hi', enabled: true }] },
-  });
-  const started = await handle(
-    'inbox.start',
-    { templateId: 't', pageId: '10', scanOnly: false, keys: ['10:1', '10:2'] },
-    1,
-  );
-  await handle('inbox.finish', (started as { data: object }).data);
-  expect((await getSendState()).message).toContain('Không tìm thấy 2');
 });

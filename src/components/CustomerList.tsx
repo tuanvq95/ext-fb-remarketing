@@ -1,165 +1,207 @@
-import { useCallback, useState } from 'react';
-import { customerKey } from '../services/customerService';
-import { getHistory, historyKey } from '../storage/customers';
-import { getLedger, LEDGER_KEY } from '../storage/sendState';
+import { useState } from 'react';
+import {
+  filterCustomers,
+  lastMessageAt,
+  NO_FILTER,
+  summarize,
+  type CustomerFilter,
+} from '../services/customerFilter';
+import { cleanTags, customerKey } from '../services/customerService';
+import { sentTo } from '../services/duplicates';
 import type { Customer, Ledger } from '../types';
+import { CustomerDetail } from './CustomerDetail';
+import { CustomerFilters } from './CustomerFilters';
+import { Icon } from './Icon';
 import { request } from './request';
-import { useStored } from './useStored';
 
 const PAGE = 50;
-// "Đã liên hệ" lấy theo sổ đã gửi, khỏi phải đọc lịch sử của từng khách.
-const contacted = (c: Customer, ledger: Ledger) => Boolean(ledger[customerKey(c)]?.length);
-
-const FILTERS = {
-  all: ['Tất cả', () => true],
-  phone: ['Có số điện thoại', (c: Customer) => Boolean(c.phone)],
-  noPhone: ['Chưa có số điện thoại', (c: Customer) => !c.phone],
-  address: ['Có địa chỉ', (c: Customer) => Boolean(c.address)],
-  noAddress: ['Chưa có địa chỉ', (c: Customer) => !c.address],
-  contacted: ['Đã liên hệ', contacted],
-  notContacted: ['Chưa liên hệ', (c: Customer, ledger: Ledger) => !contacted(c, ledger)],
-  blocked: ['Không liên hệ', (c: Customer) => c.doNotContact],
-} as const;
 
 interface Props {
   customers: Customer[];
+  ledger: Ledger;
+  inactiveDays: number;
+  /** Khách lưu từ lúc này trở đi là khách mới của lần quét gần nhất; 0 là chưa quét. */
+  newSince: number;
   selected: ReadonlySet<string>;
   onSelect: (next: Set<string>) => void;
   onError: (error: Error) => void;
 }
 
-function Detail({ customer, onError }: { customer: Customer; onError: Props['onError'] }) {
-  const [draft, setDraft] = useState(customer);
-  const key = customerKey(customer);
-  const read = useCallback(() => getHistory(key), [key]);
-  const history = useStored(read, historyKey(key)) ?? [];
-  const field = (label: string, name: 'name' | 'phone' | 'address' | 'note') => (
-    <label className="field">
-      <span>{label}</span>
-      <input value={draft[name]} onChange={(e) => setDraft({ ...draft, [name]: e.target.value })} />
-    </label>
-  );
-  const check = (label: string, name: 'doNotContact' | 'phoneVerified' | 'addressVerified') => (
-    <label className="choice">
-      <input
-        type="checkbox"
-        checked={Boolean(draft[name])}
-        onChange={(e) => setDraft({ ...draft, [name]: e.target.checked })}
-      />
-      {label}
-    </label>
-  );
-  const save = () => {
-    const { name, phone, address, note, doNotContact, phoneVerified, addressVerified } = draft;
-    const patch = { name, phone, address, note, doNotContact, phoneVerified, addressVerified };
-    request('customer.update', { key, patch }).catch(onError);
-  };
-
+function Avatar({ url, name }: { url: string; name: string }) {
+  // Liên kết ảnh của Facebook hết hạn sau một thời gian: thay bằng chữ cái đầu.
+  const [broken, setBroken] = useState(false);
+  if (url && !broken) {
+    return <img className="avatar" src={url} alt="" onError={() => setBroken(true)} />;
+  }
   return (
-    <div className="detail">
-      {field('Tên', 'name')}
-      {field('Số điện thoại', 'phone')}
-      {field('Địa chỉ', 'address')}
-      {field('Ghi chú', 'note')}
-      {check('Số điện thoại đã xác nhận', 'phoneVerified')}
-      {check('Địa chỉ đã xác nhận', 'addressVerified')}
-      {check('Không liên hệ', 'doNotContact')}
-      {history
-        .slice()
-        .reverse()
-        .map((h) => (
-          <p key={`${h.campaignId}${h.at}`} className="hint">
-            {new Date(h.at).toLocaleString('vi-VN')} · {h.status}
-            {h.error && ` · ${h.error}`}
-          </p>
-        ))}
-      <div className="row">
-        <button className="btn primary" onClick={save}>
-          Lưu
-        </button>
-        <button
-          className="btn"
-          onClick={() => {
-            if (confirm(`Xoá khách "${customer.name}"?`)) {
-              request('customer.delete', key).catch(onError);
-            }
-          }}
-        >
-          Xoá
-        </button>
-      </div>
-    </div>
+    <span className="avatar" aria-hidden="true">
+      {([...name.trim()][0] ?? '?').toUpperCase()}
+    </span>
   );
 }
 
-export function CustomerList({ customers, selected, onSelect, onError }: Props) {
-  const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<keyof typeof FILTERS>('all');
+function lastMessage(c: Customer): string {
+  const at = lastMessageAt(c);
+  if (at === null) return 'Chưa rõ giờ nhắn';
+  const time = new Date(at).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
+  return `${c.lastInboundAt === null ? 'Tin cuối' : 'Khách nhắn'} ${time}`;
+}
+
+export function CustomerList(props: Props) {
+  const { customers, ledger, inactiveDays, newSince, selected, onSelect, onError } = props;
+  const [view, setView] = useState(() => ({ filter: NO_FILTER, now: Date.now() }));
   const [limit, setLimit] = useState(PAGE);
   const [open, setOpen] = useState('');
+  const [tag, setTag] = useState('');
 
-  const ledger = useStored(getLedger, LEDGER_KEY) ?? {};
-  const text = query.trim().toLowerCase();
-  const found = customers.filter(
-    (c) =>
-      FILTERS[filter][1](c, ledger) &&
-      (!text || [c.name, c.psid, c.phone].some((v) => v.toLowerCase().includes(text))),
-  );
+  const found = filterCustomers(customers, view.filter, { ledger, inactiveDays, now: view.now });
+  const chosen = customers.filter((c) => selected.has(customerKey(c)));
+  const sum = summarize(chosen, view.now);
+  const tags = cleanTags(customers.flatMap((c) => c.tags)).sort((a, b) => a.localeCompare(b, 'vi'));
 
+  const changeFilter = (filter: CustomerFilter) => {
+    setView({ filter, now: Date.now() });
+    setLimit(PAGE);
+  };
   const toggle = (key: string) => {
     const next = new Set(selected);
     if (!next.delete(key)) next.add(key);
     onSelect(next);
   };
+  const changeTag = (remove: boolean) =>
+    void request('customer.tag', { keys: chosen.map(customerKey), tag, remove })
+      .then(() => setTag(''))
+      .catch(onError);
 
   return (
-    <section className="card">
-      <input
-        type="search"
-        placeholder="Tìm tên, PSID, số điện thoại"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-      />
-      <select value={filter} onChange={(e) => setFilter(e.target.value as keyof typeof FILTERS)}>
-        {Object.entries(FILTERS).map(([id, [label]]) => (
-          <option key={id} value={id}>
-            {label}
-          </option>
-        ))}
-      </select>
-      <div className="row">
-        <button className="btn" onClick={() => onSelect(new Set(found.map(customerKey)))}>
-          Chọn {found.length} khách
-        </button>
-        <button className="btn" disabled={!selected.size} onClick={() => onSelect(new Set())}>
-          Bỏ chọn ({selected.size})
-        </button>
-      </div>
-      {found.slice(0, limit).map((c) => {
-        const key = customerKey(c);
-        return (
-          <div key={key} className="item">
+    <>
+      <section className="card">
+        <h2>Bộ lọc</h2>
+        <CustomerFilters
+          filter={view.filter}
+          tags={tags}
+          pageIds={[...new Set(customers.map((c) => c.pageId))]}
+          inactiveDays={inactiveDays}
+          onChange={changeFilter}
+        />
+      </section>
+      <section className="card">
+        <h2>Danh sách khách</h2>
+        <div className="btn-row">
+          <button
+            className="btn small primary"
+            disabled={!found.length}
+            onClick={() => onSelect(new Set(found.map(customerKey)))}
+          >
+            Chọn {found.length} khách
+          </button>
+          <button
+            className="btn small"
+            disabled={!selected.size}
+            onClick={() => onSelect(new Set())}
+          >
+            Bỏ chọn
+          </button>
+        </div>
+        <p className="hint">
+          Đang hiện {found.length}/{customers.length} khách
+        </p>
+        {sum.total > 0 && (
+          <div className="summary">
+            <p>
+              Đã chọn <strong>{sum.total}</strong> khách
+            </p>
+            <p className="hint">
+              {sum.over24h} khách nhắn quá 24 giờ hoặc không rõ giờ · {sum.noThread} chưa có ID
+              Inbox
+              {sum.blocked > 0 && ` · ${sum.blocked} Không liên hệ, sẽ bị bỏ qua khi gửi`}
+            </p>
             <div className="choice">
               <input
-                type="checkbox"
-                aria-label={`Chọn ${c.name}`}
-                checked={selected.has(key)}
-                onChange={() => toggle(key)}
+                className="grow"
+                aria-label="Tag"
+                placeholder="Tên tag"
+                list="customer-tags"
+                maxLength={30}
+                value={tag}
+                onChange={(e) => setTag(e.target.value)}
               />
-              <button className="link grow" onClick={() => setOpen(open === key ? '' : key)}>
-                {c.name || c.psid}
-              </button>
-              <span className="hint">{c.doNotContact ? 'Không liên hệ' : c.phone}</span>
+              <datalist id="customer-tags">
+                {tags.map((t) => (
+                  <option key={t} value={t} />
+                ))}
+              </datalist>
             </div>
-            {open === key && <Detail customer={c} onError={onError} />}
+            <div className="btn-row">
+              <button className="btn small" disabled={!tag.trim()} onClick={() => changeTag(false)}>
+                <Icon name="plus" /> Gắn tag
+              </button>
+              <button className="btn small" disabled={!tag.trim()} onClick={() => changeTag(true)}>
+                <Icon name="x" /> Gỡ tag
+              </button>
+            </div>
           </div>
-        );
-      })}
-      {found.length > limit && (
-        <button className="btn" onClick={() => setLimit(limit + PAGE)}>
-          Xem thêm ({found.length - limit})
-        </button>
-      )}
-    </section>
+        )}
+        {!found.length && (
+          <div className="empty" style={{ marginTop: 8 }}>
+            {customers.length
+              ? 'Không có khách nào khớp bộ lọc.'
+              : 'Chưa có khách. Hãy quét trước.'}
+          </div>
+        )}
+        {found.slice(0, limit).map((c) => {
+          const key = customerKey(c);
+          const name = c.name || c.psid || c.threadId;
+          return (
+            <div key={key} className="item">
+              <div className="choice">
+                <input
+                  type="checkbox"
+                  aria-label={`Chọn ${name}`}
+                  checked={selected.has(key)}
+                  onChange={() => toggle(key)}
+                />
+                <Avatar key={c.avatarUrl} url={c.avatarUrl} name={name} />
+                <div className="grow">
+                  <div className="choice">
+                    <button
+                      className="link tpl-name"
+                      aria-expanded={open === key}
+                      onClick={() => setOpen(open === key ? '' : key)}
+                    >
+                      {name}
+                    </button>
+                    {newSince > 0 && c.scannedAt >= newSince && (
+                      <span className="tag new">mới</span>
+                    )}
+                  </div>
+                  <div className="hint">{lastMessage(c)}</div>
+                  <div className="chips">
+                    {c.doNotContact ? (
+                      <span className="tag blocked">Không liên hệ</span>
+                    ) : (
+                      <span className="tag">
+                        {sentTo(c, ledger).length ? 'Đã gửi' : 'Chưa gửi'}
+                      </span>
+                    )}
+                    {c.tags.map((t) => (
+                      <span key={t} className="tag own">
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              {open === key && <CustomerDetail customer={c} onError={onError} />}
+            </div>
+          );
+        })}
+        {found.length > limit && (
+          <button className="btn small block" onClick={() => setLimit(limit + PAGE)}>
+            Xem thêm ({found.length - limit})
+          </button>
+        )}
+      </section>
+    </>
   );
 }
