@@ -1,12 +1,21 @@
+import type { Target } from '../../background/inbox';
 import type { request as send } from '../../components/request';
 import { customerKey } from '../../services/customerService';
+import { dataUrlToBlob } from '../../services/imageFile';
 import { getCustomers } from '../../storage/customers';
+import { getImages } from '../../storage/images';
 import { getSendState, SCAN_DONE_KEY } from '../../storage/sendState';
 import { getSettings } from '../../storage/settings';
+import type { SendConfig } from '../../types';
+import { Composer, watchMessages } from './composer';
 import {
   composerText,
+  contentOf,
   fill,
   findWarning,
+  headerShows,
+  nameOf,
+  openRow,
   query,
   queryAll,
   scrollContainer,
@@ -15,14 +24,23 @@ import {
   textOf,
   waitFor,
 } from './dom';
-import { missingSelectors, threadIdFrom, type Selectors } from './selectors';
+import { pageIdFrom, rowId, threadIdFrom, withDefaults, type Selectors } from './selectors';
+import { isOpen, waitOpen } from './verify';
 
 const OPEN_TIMEOUT = 10_000;
 const CONFIRM_TIMEOUT = 20_000;
 const MANUAL_TIMEOUT = 10 * 60_000;
 const KNOWN_STREAK_STOP = 30;
 const PREVIEW_LENGTH = 30;
+const NAME_TIMEOUT = 2000;
+/** Danh sách đổi dòng rồi thì chờ thêm một nhịp cho các dòng dựng xong. */
+const RENDER_MS = 300;
 const SETTLE_MS = 1500;
+/** Chờ tin cũ hiện ra để biết tin nào là tin vừa gửi. */
+const MESSAGES_TIMEOUT = 5000;
+const SEND_TIMEOUT = 5000;
+/** Tin ngắn hơn có thể trùng ngẫu nhiên với tin cũ. */
+const SAME_TEXT_LENGTH = 30;
 
 export interface Run {
   runId: string;
@@ -31,6 +49,19 @@ export interface Run {
 
 /** Lỗi làm dừng cả đợt. */
 class Halt extends Error {}
+
+const BUSY = 'Ô soạn đang có chữ hoặc ảnh: gửi hoặc xoá đi rồi bấm Tiếp tục';
+
+function assertOnline() {
+  if (!navigator.onLine) throw new Halt('Mất mạng: kiểm tra kết nối rồi bấm Tiếp tục');
+}
+
+/** Danh sách chỉ thuộc về Page đang mở: đổi Page thì khách đọc được là của Page khác. */
+function assertPage(pageId: string) {
+  if (pageIdFrom(location.href, pageId) !== pageId) {
+    throw new Halt('Trang đang mở Page khác: mở lại Inbox đúng Page rồi bấm Tiếp tục');
+  }
+}
 
 let active: Promise<void> = Promise.resolve();
 
@@ -52,11 +83,43 @@ async function current(run: Run) {
 }
 
 async function loop(run: Run, request: typeof send): Promise<void> {
+  const state = await current(run);
+  if (!state) return;
+  if (state.scanOnly) return walk(run, request);
+  for (;;) {
+    const thread = threadIdFrom(location.href);
+    if (!(await pace(run))) return;
+    const { inbox, send } = await getSettings();
+    const selectors = withDefaults(inbox.selectors);
+    // Người dùng đang dùng tab này thì không được chuyển trang của họ.
+    if (threadIdFrom(location.href) !== thread) {
+      throw new Halt('Bạn đã chuyển sang hội thoại khác, bấm Tiếp tục để chạy tiếp');
+    }
+    const composer = query(document, selectors.composer);
+    if (composer && composerText(composer)) throw new Halt(BUSY);
+    assertOnline();
+
+    const step = await request('inbox.next', { ...run, href: location.href });
+    if (step.action === 'stop' || step.action === 'leave') return;
+    if (step.action === 'list') return walk(run, request);
+    if (step.action === 'wait') continue;
+
+    const status = await waitOpen(step.target, selectors.header);
+    assertOnline();
+    if (!status) throw new Halt('Đã mất đăng nhập Facebook: đăng nhập lại rồi bấm Tiếp tục');
+    if (!(await current(run))) return;
+    if (status === 'valid') await deliver(run, request, selectors, step.target, send);
+    else if (!(await reportWarning(run, request))) {
+      await request('inbox.unopened', { ...run, status });
+    }
+  }
+}
+
+/** Đi dọc danh sách hội thoại: quét khách, hoặc tìm các khách không mở được bằng URL. */
+async function walk(run: Run, request: typeof send): Promise<void> {
   const settings = await getSettings();
-  const selectors = settings.inbox.selectors as Selectors;
-  const missing = missingSelectors(selectors);
-  if (missing.length) throw new Halt(`Chưa chọn phần tử: ${missing.join('; ')}`);
-  const { item, name } = selectors as Required<Selectors>;
+  const selectors = withDefaults(settings.inbox.selectors);
+  const { item, name } = selectors;
 
   const state = await current(run);
   if (!state) return;
@@ -64,50 +127,55 @@ async function loop(run: Run, request: typeof send): Promise<void> {
   const scannedBefore = Boolean(
     (stored[SCAN_DONE_KEY] as Record<string, number> | undefined)?.[state.pageId],
   );
-  const savedThreads = new Set((await getCustomers()).map((c) => c.threadId).filter(Boolean));
 
-  // ID đã xử lý trong phiên này; dòng đã mở để khỏi mở lại.
+  // ID đã xử lý trong phiên này; dòng không ghi ID thì nhớ theo nội dung để khỏi mở lại.
   const seen = new Set<string>();
   const opened = new WeakMap<Element, string>();
   let emptyScrolls = 0;
   let knownStreak = 0;
 
-  // Gửi theo danh sách: chỉ mở dòng có tên trùng khách đã chọn.
+  // Gửi theo danh sách: chỉ mở dòng có ID hoặc tên trùng khách đã chọn.
+  const nameKey = (text: string) => squash(text).toLowerCase();
   const targets = state.targets && new Set(state.targets);
-  const wanted =
-    targets &&
-    new Set(
-      (await getCustomers())
-        .filter((c) => targets.has(customerKey(c)))
-        .map((c) => c.name.trim().toLowerCase()),
-    );
+  const chosen = targets && (await getCustomers()).filter((c) => targets.has(customerKey(c)));
+  const wantedIds = new Set(chosen?.map((c) => c.threadId).filter(Boolean));
+  const wantedNames = new Set(chosen?.map((c) => nameKey(c.name)).filter(Boolean));
+  const isWanted = (el: HTMLElement) =>
+    !chosen || wantedIds.has(rowId(el)) || wantedNames.has(nameKey(nameOf(query(el, name))));
+
+  const rowsNow = () =>
+    queryAll(item)
+      .map((el) => rowId(el) || textOf(el))
+      .join();
 
   for (;;) {
-    let live = await current(run);
+    const live = await current(run);
     if (!live) return;
     if (live.targets && !live.targets.length && !live.current) {
       await request('inbox.finish', run);
       return;
     }
+    assertPage(state.pageId);
+    // Trang vừa mở thì danh sách cần thời gian để hiện.
+    await waitFor(() => queryAll(item).length > 0, OPEN_TIMEOUT);
     const items = queryAll(item);
     if (!items.length) throw new Halt('Không thấy danh sách hội thoại: giao diện có thể đã đổi');
 
     // Dòng đã hiện đoạn đầu của đúng nội dung này là đã nhận: khỏi mở lại.
     const alreadyShows = (el: HTMLElement) => {
       if (state.scanOnly) return false;
-      const nameElement = query(el, name);
-      const who = nameElement ? textOf(nameElement) : '';
+      const who = nameOf(query(el, name));
       const message = squash(state.template.content.replaceAll('{{customerName}}', who));
+      // Link ở đầu tin không đủ phân biệt hai nội dung khác nhau: để sổ đã gửi quyết định.
+      if (message.startsWith('http')) return false;
       const preview = message.slice(0, PREVIEW_LENGTH);
-      return preview.length === PREVIEW_LENGTH && squash(textOf(el)).includes(preview);
+      return preview.length === PREVIEW_LENGTH && contentOf(el).includes(preview);
     };
 
     const next = items.find((el) => {
-      if (opened.get(el) === textOf(el) || alreadyShows(el)) return false;
-      const rowName = query(el, name);
-      if (wanted && !wanted.has((rowName ? textOf(rowName) : '').toLowerCase())) return false;
-      const id = threadIdFrom(el.querySelector('a[href]')?.getAttribute('href') ?? '');
-      return !id || !seen.has(id);
+      const id = rowId(el);
+      if (id ? seen.has(id) : opened.get(el) === textOf(el)) return false;
+      return isWanted(el) && !alreadyShows(el);
     });
 
     if (!next) {
@@ -115,159 +183,233 @@ async function loop(run: Run, request: typeof send): Promise<void> {
         await request('inbox.finish', run);
         return;
       }
+      const shown = rowsNow();
       const container = scrollContainer(items[0]!);
       const top = container?.scrollTop;
       if (container) container.scrollTop += Math.max(100, container.clientHeight * 0.8);
       else items.at(-1)!.scrollIntoView({ block: 'end' });
       // Chỉ đếm khi đã ở đáy: còn cuộn được nghĩa là chưa hết danh sách.
       emptyScrolls = container && container.scrollTop !== top ? 0 : emptyScrolls + 1;
-      await sleep(settings.inbox.scrollWaitSec * 1000);
+      // Danh sách chỉ dựng phần đang thấy: dòng đổi là đã tải xong, khỏi chờ hết thời gian.
+      if (await waitFor(() => rowsNow() !== shown, settings.inbox.scrollWaitSec * 1000)) {
+        await sleep(RENDER_MS);
+      }
       continue;
     }
 
-    opened.set(next, textOf(next));
-    const nameElement = query(next, name);
-    const customerName = nameElement ? textOf(nameElement) : '';
-    if (!customerName) throw new Halt('Không đọc được tên khách: chọn lại phần tử tên');
-
-    let threadId = threadIdFrom(next.querySelector('a[href]')?.getAttribute('href') ?? '');
-    // Chỉ quét và đã có ID trong liên kết thì không cần mở hội thoại (tránh đánh dấu đã đọc).
-    if (!state.scanOnly || !threadId) {
-      threadId = await open(next, selectors as Required<Selectors>, customerName, threadId);
+    // Đọc hết dữ liệu của dòng trước khi chờ: danh sách dùng lại phần tử cho khách khác.
+    let threadId = rowId(next);
+    const customerName = nameOf(query(next, name));
+    const seconds = Number(query(next, '[data-utime]')?.getAttribute('data-utime'));
+    const lastAt = seconds > 0 ? Math.round(seconds * 1000) : null;
+    const avatarUrl = query(next, 'img')?.getAttribute('src') ?? '';
+    if (!customerName) {
+      if (await waitFor(() => nameOf(query(next, name)) !== '', NAME_TIMEOUT)) continue;
+      throw new Halt('Không đọc được tên khách: chọn lại phần tử tên');
     }
+    opened.set(next, textOf(next));
+
+    // Dòng đã ghi ID thì hỏi trước, chỉ mở khi cần gửi (tránh đánh dấu đã đọc).
+    let opening = threadId === '';
+    if (opening) threadId = await open(next, selectors, customerName, '');
     if (seen.has(threadId)) continue;
     seen.add(threadId);
     emptyScrolls = 0;
 
-    live = await current(run);
-    if (!live) return;
-    const claim = await request('inbox.claim', { ...run, threadId, name: customerName });
+    // Chờ khung giờ gửi hoặc mốc nghỉ chưa hết.
+    if (!(await pace(run))) return;
+    assertOnline();
+    assertPage(state.pageId);
+    const row = { threadId, name: customerName, lastAt, avatarUrl };
+    const ask = () => request('inbox.claim', { ...run, ...row });
+    let claim = await ask();
+    while (claim.action === 'wait') {
+      if (!(await pace(run))) return;
+      claim = await ask();
+    }
     if (claim.action === 'stop') return;
     if (claim.action === 'next') {
-      knownStreak = claim.known || savedThreads.has(threadId) ? knownStreak + 1 : 0;
-      if (state.scanOnly && scannedBefore && knownStreak >= KNOWN_STREAK_STOP) {
+      knownStreak = claim.known ? knownStreak + 1 : 0;
+      if (state.scanOnly && !state.fullScan && scannedBefore && knownStreak >= KNOWN_STREAK_STOP) {
         await request('inbox.finish', run);
         return;
       }
       continue;
     }
     knownStreak = 0;
-    await deliver(run, request, selectors as Required<Selectors>, {
-      threadId,
-      customerName,
-      text: claim.text,
-      autoSubmit: settings.send.autoSubmit,
-    });
+    if (!opening) {
+      // Danh sách có thể đã đổi trong lúc nghỉ: tìm lại dòng theo ID.
+      const line = queryAll(item).find((el) => rowId(el) === threadId);
+      opening = line !== undefined && (await tryOpen(line, selectors, customerName, threadId));
+    }
+    if (opening) await deliver(run, request, selectors, claim.target, settings.send);
+    else if (!(await reportWarning(run, request))) {
+      const error = 'Không mở được đúng hội thoại trong danh sách Inbox';
+      await request('inbox.report', { ...run, outcome: 'FAILED', error, notSent: true });
+    }
     if (!(await pace(run))) return;
   }
 }
 
-/** Mở hội thoại và xác minh đúng khách; trả về ID hội thoại. */
-async function open(
+/** Mở hội thoại của một dòng; false nếu không hiện đúng khách. */
+async function tryOpen(
   el: HTMLElement,
   selectors: Required<Selectors>,
   customerName: string,
   expectedId: string,
-): Promise<string> {
+): Promise<boolean> {
   const before = threadIdFrom(location.href);
-  (el.querySelector<HTMLElement>('a[href]') ?? el).click();
+  openRow(el, selectors.name);
   let waited = 0;
-  const matched = await waitFor(() => {
+  return waitFor(() => {
     const id = threadIdFrom(location.href);
-    const header = query(document, selectors.header);
     waited += 200;
     // Dòng đang mở sẵn thì ID không đổi: chờ một nhịp rồi chấp nhận.
     const arrived = expectedId
       ? id === expectedId
       : id !== '' && (id !== before || waited > SETTLE_MS);
-    return arrived && header !== null && squash(textOf(header)) === squash(customerName);
+    return arrived && headerShows(query(document, selectors.header), customerName);
   }, OPEN_TIMEOUT);
-  if (!matched) throw new Halt(`Không xác minh được hội thoại của "${customerName}"`);
+}
+
+/** Mở một dòng không ghi ID để biết ID hội thoại. */
+async function open(...args: Parameters<typeof tryOpen>): Promise<string> {
+  if (!(await tryOpen(...args))) throw new Halt(`Không xác minh được hội thoại của "${args[2]}"`);
   return threadIdFrom(location.href);
 }
 
-interface Delivery {
-  threadId: string;
-  customerName: string;
-  text: string;
-  autoSubmit: boolean;
+/** Trang đang hiện cảnh báo của Meta: báo lại để dừng cả chiến dịch. Chỉ gọi khi chưa bấm gửi. */
+async function reportWarning(run: Run, request: typeof send): Promise<boolean> {
+  const error = findWarning();
+  if (!error) return false;
+  const outcome = 'FAILED' as const;
+  await request('inbox.report', { ...run, outcome, error, notSent: true, warning: true });
+  return true;
 }
 
+/**
+ * Gửi cho khách đang mở. Dừng trước khi bấm gửi thì ném Halt mà không báo kết quả: khách vẫn ở
+ * bước OPENING và được làm lại khi Tiếp tục.
+ */
 async function deliver(
   run: Run,
   request: typeof send,
   selectors: Required<Selectors>,
-  { threadId, customerName, text, autoSubmit }: Delivery,
+  target: Target,
+  { autoSubmit }: SendConfig,
 ): Promise<void> {
-  const notSent = async (error: string, outcome: 'FAILED' | 'SKIPPED' = 'FAILED') => {
-    await request('inbox.report', { ...run, outcome, error, notSent: true });
-  };
-  const onThread = () => {
-    const header = query(document, selectors.header);
-    return (
-      threadIdFrom(location.href) === threadId &&
-      header !== null &&
-      squash(textOf(header)) === squash(customerName)
-    );
-  };
-  const occurrences = () => {
-    const area = query(document, selectors.messages);
-    return area ? squash(textOf(area)).split(squash(text)).length - 1 : -1;
-  };
+  const { text, images } = target;
+  const report = (
+    outcome: 'FAILED' | 'SKIPPED' | 'RESTRICTED' | 'SENT' | 'UNKNOWN',
+    error = '',
+    notSent = false,
+  ) => request('inbox.report', { ...run, outcome, error, notSent });
+  const region = () => query(document, selectors.messages);
 
-  await waitFor(() => query(document, selectors.composer) !== null, OPEN_TIMEOUT);
-  const composer = query(document, selectors.composer);
-  if (!composer || occurrences() < 0) {
-    await notSent('Không thấy ô soạn hoặc vùng tin nhắn');
-    throw new Halt('Không thấy ô soạn hoặc vùng tin nhắn: chọn lại phần tử');
+  const stored = getImages(images);
+  await waitFor(
+    () => query(document, selectors.composer) !== null && region() !== null,
+    OPEN_TIMEOUT,
+  );
+  if (await reportWarning(run, request)) return;
+  if (!region()) throw new Halt('Không thấy vùng tin nhắn: chọn lại phần tử trong tab Cài đặt');
+  const input = query(document, selectors.composer);
+  if (!input) {
+    await report('RESTRICTED', 'Inbox không cho nhập tin cho khách này', true);
+    return;
   }
-  // Ô đang có chữ (nhân viên đang gõ dở): không ghi đè.
-  if (composerText(composer)) {
-    await notSent('Ô soạn đang có chữ', 'SKIPPED');
-    throw new Halt('Ô soạn đang có chữ: xoá rồi bấm Tiếp tục');
+  await waitFor(() => query(region()!, '[data-message-id]') !== null, MESSAGES_TIMEOUT);
+
+  const composer = new Composer(input, selectors);
+  // Nhân viên đang soạn dở: không ghi đè.
+  if (composer.isBusy()) throw new Halt(BUSY);
+  const wanted = squash(text);
+  if (!images.length && wanted.length >= SAME_TEXT_LENGTH) {
+    const old = [...(region()?.querySelectorAll('[data-message-id]') ?? [])];
+    if (old.some((el) => contentOf(el).includes(wanted))) {
+      await report('SKIPPED', 'Hội thoại đã có tin này', true);
+      return;
+    }
   }
-  const before = occurrences();
-  if (!(await fill(composer, text))) {
-    await notSent('Không dán được nội dung');
-    throw new Halt('Không dán được nội dung vào ô soạn');
+
+  const clean = async () => {
+    if (!(await composer.clean())) throw new Halt('Không dọn được ô soạn: xoá tay rồi Tiếp tục');
+  };
+  // Ảnh trước chữ sau: trang dựng lại ô soạn khi nhận ảnh.
+  if (images.length) {
+    if (!composer.area) throw new Halt('Không thấy nút đính kèm file: chọn lại phần tử');
+    const data = await stored;
+    if (images.some((id) => !data[id])) throw new Halt('Ảnh của chiến dịch không còn trong máy');
+    const files = images.map(
+      (id, i) => new File([dataUrlToBlob(data[id]!)], `anh-${i + 1}.jpg`, { type: 'image/jpeg' }),
+    );
+    if (!(await composer.attach(files))) {
+      await clean();
+      assertOnline();
+      if (await reportWarning(run, request)) return;
+      await report('FAILED', 'Không đính đủ ảnh', true);
+      return;
+    }
   }
-  // Kiểm tra lần cuối ngay trước khi gửi.
-  if (!(await current(run))) return notSent('Đã dừng trước khi gửi', 'SKIPPED');
-  if (!onThread()) {
-    await notSent('Hội thoại đã đổi trước khi gửi', 'SKIPPED');
-    throw new Halt('Hội thoại đang mở đã đổi, đã dừng');
-  }
-  const warned = findWarning();
-  if (warned) {
-    await request('inbox.report', {
-      ...run,
-      outcome: 'FAILED',
-      error: warned,
-      notSent: true,
-      warning: true,
-    });
+  const full = () =>
+    composerText(input) === wanted && (!images.length || composer.attached() === images.length);
+  if (text && !(await fill(input, text))) {
+    await clean();
+    await report('FAILED', 'Không điền được nội dung vào ô soạn', true);
     return;
   }
 
+  // Kiểm tra lần cuối ngay trước khi ghi sổ và bấm gửi.
+  if (autoSubmit && !(await waitFor(() => composer.sendButton() !== null, SEND_TIMEOUT))) {
+    await clean();
+    throw new Halt('Không thấy nút gửi: chọn lại phần tử');
+  }
+  const ready = () => isOpen(target, selectors.header) && full();
+  const moved = 'Hội thoại hoặc ô soạn đã đổi trước khi gửi, đã dừng';
+  if (!ready()) {
+    if (full()) await composer.clean();
+    throw new Halt(moved);
+  }
+  if (!navigator.onLine || !(await current(run))) {
+    await clean();
+    assertOnline();
+    return;
+  }
+  if (await reportWarning(run, request)) return;
+  const arrived = watchMessages(selectors, text, images.length);
+  const commit = await request('inbox.commit', run);
+  if (commit.action !== 'send') {
+    await clean();
+    if (commit.action === 'drop') await report('SKIPPED', commit.reason, true);
+    return;
+  }
+
+  // Từ đây khách đã vào sổ: chỉ gỡ ra khi chắc chắn chưa bấm gửi.
   if (autoSubmit) {
-    const button = query(document, selectors.send);
-    if (!button) {
-      await notSent('Không thấy nút gửi');
-      throw new Halt('Không thấy nút gửi: chọn lại phần tử');
+    const button = composer.sendButton();
+    if (!ready() || !button) {
+      await report('FAILED', moved, true);
+      throw new Halt(moved);
     }
     button.click();
   }
 
-  const confirmed = () => occurrences() > before && composerText(composer) === '';
+  const confirmed = () => arrived() && composerText(input) === '' && composer.attached() <= 0;
   let sent = await waitFor(confirmed, autoSubmit ? CONFIRM_TIMEOUT : 0);
   // Tự bấm tay: chờ người dùng, nhưng Dừng hoặc Kết thúc phải có tác dụng ngay.
+  const deadline = Date.now() + MANUAL_TIMEOUT;
   for (let waited = 0; !autoSubmit && !sent && waited < MANUAL_TIMEOUT; waited += 1000) {
     sent = await waitFor(confirmed, 1000);
-    if (!(await current(run))) break;
+    if (Date.now() >= deadline || !(await current(run))) break;
   }
-  // Nội dung vẫn nằm trong ô soạn khi chưa hề bấm gửi: chắc chắn chưa gửi.
-  if (!autoSubmit && !sent && composerText(composer) === squash(text)) {
-    return notSent('Người dùng chưa bấm gửi', 'SKIPPED');
+  // Mọi thứ còn nguyên trong ô soạn khi extension không bấm gửi: chắc chắn chưa gửi.
+  if (!autoSubmit && !sent && full()) {
+    await clean();
+    if (!arrived()) {
+      await report('SKIPPED', 'Người dùng chưa bấm gửi', true);
+      return;
+    }
+    sent = true;
   }
   const warning = findWarning();
   await request('inbox.report', {

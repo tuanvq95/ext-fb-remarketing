@@ -16,19 +16,29 @@ export interface SendGuard {
 export const emptyCounts = () => ({ sent: 0, skipped: 0, restricted: 0, failed: 0, unknown: 0 });
 
 export const idleSend = (): SendState => ({
-  channel: 'API',
   status: 'IDLE',
   scanOnly: false,
+  fullScan: false,
   tabId: null,
   runner: '',
   skipNext: false,
+  phase: 'URL',
+  queue: [],
   targets: null,
+  total: 0,
   runId: '',
   pageId: '',
-  template: { name: '', content: '', hash: '' },
-  queue: [],
+  template: { name: '', content: '', hash: '', images: [] },
   current: null,
+  threadId: '',
+  step: null,
+  loaded: true,
+  openedAt: 0,
   counts: emptyCounts(),
+  failed: [],
+  urlStreak: 0,
+  restrictedStreak: 0,
+  recent: [],
   inBatch: 0,
   errorStreak: 0,
   nextAt: 0,
@@ -41,7 +51,14 @@ async function read<T>(key: string, fallback: T): Promise<T> {
   return (stored[key] as T | undefined) ?? fallback;
 }
 
-export const getSendState = () => read<SendState>(SEND_KEY, idleSend());
+/** Trạng thái của bản cũ thiếu các trường thêm sau. */
+export async function getSendState(): Promise<SendState> {
+  const idle = idleSend();
+  const stored = await read<Partial<SendState> & { channel?: string }>(SEND_KEY, {});
+  // Dấu của bản 0.1.0, không được theo sang phiên mới.
+  delete stored.channel;
+  return { ...idle, ...stored, template: { ...idle.template, ...stored.template } };
+}
 export const getLedger = () => read<Ledger>(LEDGER_KEY, {});
 export const getSessions = () => read<SendSession[]>(SESSIONS_KEY, []);
 
